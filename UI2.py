@@ -5,8 +5,8 @@ Created on Wed Mar 20 13:19:31 2024
 @author: jhahn
 """
 import tkinter as tk
-from tkinter import filedialog, messagebox
-from tkinter import ttk
+from tkinter import filedialog
+# from tkinter import ttk
 import threading
 import matplotlib.pyplot as plt
 import Analysis_neu
@@ -17,10 +17,7 @@ class AnalysisApp:
         self.master = master
         self.master.geometry('700x500')
         master.title("Analysis Tool")
-        self.progress_var = tk.DoubleVar()
-        self.progress_bar = ttk.Progressbar(master, variable=self.progress_var, maximum=100)
-        self.progress_bar.pack()
-        self.setup_widgets()
+
         # Setup the message area
         self.message_area = tk.Text(master, height=4, width=50)
         self.message_area.pack(pady=10)
@@ -37,8 +34,8 @@ class AnalysisApp:
         self.message_area.see(tk.END)  # Auto-scroll to the end
     def setup_widgets(self):
         # Setup buttons and labels for folder and file selection
-        self.folder_path = tk.StringVar()
-        tk.Button(self.master, text="Choose Folder", command=self.choose_folder).pack()
+        # self.folder_path = tk.StringVar()
+        # tk.Button(self.master, text="Choose Folder", command=self.choose_folder).pack()
         
         self.file_path = tk.StringVar()
         tk.Button(self.master, text="Choose File", command=self.choose_file).pack()
@@ -54,17 +51,17 @@ class AnalysisApp:
         start_button = tk.Button(self.master, text="Start Analysis", command=self.analyze).pack()
         # start_button.pack(pady=50)
 
-    def choose_folder(self):
-        folder_selected = filedialog.askdirectory()
-        self.folder_path.set(folder_selected)
+    # def choose_folder(self):
+    #     folder_selected = filedialog.askdirectory()
+    #     self.folder_path.set(folder_selected)
 
     def choose_file(self):
         file_selected = filedialog.askopenfilename()
         self.file_path.set(file_selected)
 
-    def destination_folder(self):
-        dest_folder_selected = filedialog.askdirectory()
-        self.dest_folder_path.set(dest_folder_selected)
+    # def destination_folder(self):
+    #     dest_folder_selected = filedialog.askdirectory()
+    #     self.dest_folder_path.set(dest_folder_selected)
         
     def on_close(self, *args, **kwargs):
         plt.close('all')
