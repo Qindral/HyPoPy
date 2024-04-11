@@ -90,7 +90,8 @@ class AnalysisApp:
         threading.Thread(target=self.run_analysis, args=(parameters,)).start()
 
 def userprotocol():
-    return 'fine for me'
+    abc = 1+1
+    return 'fine for me'+abc
 
 if __name__ == "__main__":
     root = tk.Tk()
