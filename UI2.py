@@ -89,12 +89,10 @@ class AnalysisApp:
         
         threading.Thread(target=self.run_analysis, args=(parameters,)).start()
 
-def userprotocol():
-    return 'fine for me'
+
 
 if __name__ == "__main__":
     root = tk.Tk()
     app = AnalysisApp(root)
     root.protocol("WM_DELETE_WINDOW", app.on_close)
     root.mainloop()
-    userprotocol()
