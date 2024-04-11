@@ -347,9 +347,9 @@ def process_single_file(paths,save_path,plot):
         
         if not paths["file"] == 'dummy':
             tk.messagebox.showinfo('Result:',f"Pore diameter {expectation_value} µm \n Max_Pore {np.round(np.max(dist_array)/dx_res*2,4)} µm")
-            with tempfile.NamedTemporaryFile(delete=False, mode='w+', suffix='.txt') as tmpfile:
-                
-                tmpfile.write(text_data) # text
+            # with tempfile.NamedTemporaryFile(delete=False, mode='w+', suffix='.txt') as tmpfile:
+            with open(os.path.join(save_path,'Results.txt'), 'w') as file:    
+                file.write(text_data) # text
             # with tempfile.NamedTemporaryFile(delete=False, mode='w+', newline='', suffix='.csv') as tmpfile:
             #     writer = csv.writer(tmpfile) # tabele
             #     writer.writerows(rows)
@@ -361,7 +361,7 @@ def process_single_file(paths,save_path,plot):
             tk.messagebox.showinfo('Result:',f"Pore diameter {expectation_value} µm \n Max_Pore {np.round(max(diameter_array)/3,2)}")
                         
                 
-def analyze(parameters,progress_callback=None,plot = True):
+def analyze(parameters,plot = True):
 
     paths = parameters["paths"]
     methods = parameters["methods"]

@@ -17,13 +17,13 @@ class AnalysisApp:
         self.master = master
         self.master.geometry('700x500')
         master.title("Analysis Tool")
-
+        self.setup_widgets()
         # Setup the message area
-        self.message_area = tk.Text(master, height=4, width=50)
+        self.message_area = tk.Text(master, height=40, width=50)
         self.message_area.pack(pady=10)
-        self.message_area.insert(tk.END, "Choose your file and folder!\n")
+        self.message_area.insert(tk.END, "Choose your file and folder!\n This version is alpha, not very fast not many options. \n Handle with care!  Cheers Jonas")
         self.message_area.config(state=tk.DISABLED)  # Make the text area read-only
-
+        
     def display_message(self, message):
         """
         Display a message in the message area.
@@ -44,11 +44,12 @@ class AnalysisApp:
         # tk.Button(self.master, text="Destination Folder", command=self.destination_folder).pack()
 
         # Setup analysis options
-        self.single_image = tk.BooleanVar()
+        self.single_image = tk.BooleanVar(value=True)
         tk.Checkbutton(self.master, text="Single Image", variable=self.single_image).pack()
 
         # Trigger analysis
-        start_button = tk.Button(self.master, text="Start Analysis", command=self.analyze).pack()
+        #start_button = 
+        tk.Button(self.master, text="Start Analysis", command=self.analyze).pack()
         # start_button.pack(pady=50)
 
     # def choose_folder(self):
@@ -66,27 +67,10 @@ class AnalysisApp:
     def on_close(self, *args, **kwargs):
         plt.close('all')
         self.master.destroy()
-    def run_analysis(self, parameters):
-            def progress_callback(value):
-                self.update_progress(value)
-            Analysis_neu.analyze(parameters, progress_callback=progress_callback)
-            app.display_message("The analysis has been successfully completed.")    
+  
     def analyze(self):
-        parameters = {
-            "paths": {
-                "file": self.file_path.get(), 
-                "folder": self.folder_path.get()
-                # "dest": self.dest_folder_path.get()
-            },
-            "methods": {
-                "singleimage": self.single_image.get(),
-                # Include additional parameters as needed
-            }
-        }
-        
-        threading.Thread(target=self.run_analysis, args=(parameters,)).start()
-
-
+        parameters = {"paths": {"file":self.file_path.get(), "folder":'',"dest": ''},"methods":{"singleimage": self.single_image.get()}}
+        Analysis_neu.analyze(parameters)
 
 if __name__ == "__main__":
     root = tk.Tk()
