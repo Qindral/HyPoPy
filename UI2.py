@@ -89,10 +89,12 @@ class AnalysisApp:
         
         threading.Thread(target=self.run_analysis, args=(parameters,)).start()
 
-
+def urman():
+    return 'u arese'
 
 if __name__ == "__main__":
     root = tk.Tk()
     app = AnalysisApp(root)
     root.protocol("WM_DELETE_WINDOW", app.on_close)
     root.mainloop()
+    urman()
