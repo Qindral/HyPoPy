@@ -33,3 +33,5 @@ git mergetool #used to merge more easily when it comes to conflicts
 https://meldmerge.org/
 #History
 https://www.gitkraken.com/download/windows64
+
+git push origin --delete test_merge

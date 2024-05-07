@@ -38,21 +38,22 @@ def extract_scale_info(tiff_path):
             print("Standard resolution tags not found.")
 
         # Check for ImageJ-specific metadata, which may contain scale information
-        ij_metadata = tif.imagej_metadata
-        if ij_metadata is not None:
-            if 'spacing' in ij_metadata:
-                print(f"Z Spacing (microns per pixel): {ij_metadata['spacing']}")
-            if 'unit' in ij_metadata:
-                print(f"Unit of measurement: {ij_metadata['unit']}")
-            if 'finterval' in ij_metadata:
-                print(f"Frame interval: {ij_metadata['finterval']}")
-            # ImageJ stores scales in microns per pixel for X and Y in the 'info' tag as a string
-            if 'info' in ij_metadata:
-                info = ij_metadata['info']
-                print(f"Info: {info}")
-                # Extract specific scale information from the 'info' string if possible
-                # This part might require custom parsing depending on how the 'info' is formatted
-        else:
+        try:
+            ij_metadata = tif.imagej_metadata
+            if ij_metadata is not None:
+                if 'spacing' in ij_metadata:
+                    print(f"Z Spacing (microns per pixel): {ij_metadata['spacing']}")
+                if 'unit' in ij_metadata:
+                    print(f"Unit of measurement: {ij_metadata['unit']}")
+                if 'finterval' in ij_metadata:
+                    print(f"Frame interval: {ij_metadata['finterval']}")
+                # ImageJ stores scales in microns per pixel for X and Y in the 'info' tag as a string
+                if 'info' in ij_metadata:
+                    info = ij_metadata['info']
+                    print(f"Info: {info}")
+                    # Extract specific scale information from the 'info' string if possible
+                    # This part might require custom parsing depending on how the 'info' is formatted
+        except:
             print("ImageJ metadata not found. Using 1 px = 1 micron")
             return 1,1
 def process_file(file_path):
@@ -178,6 +179,7 @@ def process_single_file(paths,save_path,plot):
         opened_image = cv2.morphologyEx(closed_image, cv2.MORPH_OPEN, kernel, iterations=1)
 
         #dx_res: its value is given in pixels per micron
+        print(paths["file"])
         dx_res,dy_res = extract_scale_info(paths["file"]) 
         if dx_res!=dy_res: 
             tk.messagebox.showerror('Scaleinformation','ScaleX and ScaleY are not equal')
@@ -251,7 +253,7 @@ def process_single_file(paths,save_path,plot):
         plt.savefig(os.path.join(save_path,title+'.png'), bbox_inches='tight')
         
         border = find_borders(labels_ws)
-        canvas[border] = i
+        canvas[border] = 255
         for j in range(np.max(labels_ws)):
             canvas[labels_ws==j] = np.max(dist_array[labels_ws==j])*2*dx_res
         scale_bar = plt.Rectangle((bar_start_x, bar_start_y), scale_bar_length_pixels, bar_height, color='white')
