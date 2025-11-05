@@ -117,6 +117,7 @@ def find_borders(label_array):
                 current_label != label_array[i, j+1] or
                 current_label != label_array[i, j-1]):
                 borders[i, j] = True
+    return borders
                 
 def find_reasonable_scale_bar_length(image_width_pixels, dx, fraction_of_image=0.1):
     """
@@ -165,14 +166,13 @@ def process_single_file(paths,save_path,plot):
     elif paths["file"]:
         # check image
         if paths["file"][-4:]!='.tif':
-            tk.messagebox.showerror("No Tif!","Error! not a '.tif'")
+            raise ValueError("Selected file is not a .tif")
 
-            
-        tk.messagebox.showinfo("File selected",f"file  {paths['file']} is chosen")
+        
         img = load_image_into_array(paths["file"])
 
         if len(np.unique(img.flatten()))!=2:
-            tk.messagebox.showerror("Tif is not segmented!")
+            raise ValueError("Image is not binary/segmented (expects exactly two unique values)")
         kernel = np.ones((3,3), np.uint8)
         
         closed_image = cv2.morphologyEx(img, cv2.MORPH_CLOSE, kernel, iterations=1)
@@ -182,7 +182,7 @@ def process_single_file(paths,save_path,plot):
         print(paths["file"])
         dx_res,dy_res = extract_scale_info(paths["file"]) 
         if dx_res!=dy_res: 
-            tk.messagebox.showerror('Scaleinformation','ScaleX and ScaleY are not equal')
+            raise ValueError('Scale information mismatch: X and Y resolution differ')
     else:
          tk.messagebox.showerror("No File!","Error! no file selected")
     img = img.astype('uint8')
@@ -348,19 +348,18 @@ def process_single_file(paths,save_path,plot):
         cv_data.to_csv(file_path+'.csv', index=False, sep=';', decimal=',')
         
         if not paths["file"] == 'dummy':
-            tk.messagebox.showinfo('Result:',f"Pore diameter {expectation_value} µm \n Max_Pore {np.round(np.max(dist_array)/dx_res*2,4)} µm")
-            # with tempfile.NamedTemporaryFile(delete=False, mode='w+', suffix='.txt') as tmpfile:
             with open(os.path.join(save_path,'Results.txt'), 'w') as file:    
-                file.write(text_data) # text
-            # with tempfile.NamedTemporaryFile(delete=False, mode='w+', newline='', suffix='.csv') as tmpfile:
-            #     writer = csv.writer(tmpfile) # tabele
-            #     writer.writerows(rows)
-                
-                
-            # Provide the user with instructions to save the file permanently
-            tk.messagebox.showinfo('Result:',f"Results files are created at {file_path}. Please move this file to a permanent location.")
-        else:
-            tk.messagebox.showinfo('Result:',f"Pore diameter {expectation_value} µm \n Max_Pore {np.round(max(diameter_array)/3,2)}")
+                file.write(text_data)
+        # Return structured results instead of using UI dialogs
+        return {
+            'file': paths.get('file', 'dummy'),
+            'save_base': file_path,
+            'pore_diameter_um': float(np.round(expectation_value, 5)),
+            'porosity_percent': float(Porosity),
+            'num_pores': int(np.max(labels)),
+            'num_pores_ws': int(np.max(labels_ws)),
+            'max_pore_diameter_um': float(np.round(np.max(dist_array)/dx_res*2, 4)),
+        }
                         
                 
 def analyze(parameters,plot = True):
@@ -373,7 +372,7 @@ def analyze(parameters,plot = True):
     if not os.path.exists(save_path):
         os.makedirs(save_path)
     if methods["singleimage"]:
-        process_single_file(paths, save_path, plot)
+        return process_single_file(paths, save_path, plot)
         
         
 
@@ -384,7 +383,7 @@ def analyze(parameters,plot = True):
             
 
             for file in files:
-                    if paths["file"][-4:]!='.tif': continue
+                    if file[-4:]!='.tif': continue
                     path = os.path.join(save_path,file[:-4])
                     if not os.path.exists(path):
                         os.makedirs(path)

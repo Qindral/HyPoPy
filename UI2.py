@@ -5,7 +5,7 @@ Created on Wed Mar 20 13:19:31 2024
 @author: jhahn
 """
 import tkinter as tk
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 # from tkinter import ttk
 import threading
 import matplotlib.pyplot as plt
@@ -38,7 +38,8 @@ class AnalysisApp:
         # tk.Button(self.master, text="Choose Folder", command=self.choose_folder).pack()
         
         self.file_path = tk.StringVar()
-        tk.Button(self.master, text="Choose File", command=self.choose_file).pack()
+        self.choose_btn = tk.Button(self.master, text="Choose File", command=self.choose_file)
+        self.choose_btn.pack()
         
         # self.dest_folder_path = tk.StringVar()
         # tk.Button(self.master, text="Destination Folder", command=self.destination_folder).pack()
@@ -49,7 +50,8 @@ class AnalysisApp:
 
         # Trigger analysis
         #start_button = 
-        tk.Button(self.master, text="Start Analysis", command=self.analyze).pack()
+        self.start_btn = tk.Button(self.master, text="Start Analysis", command=self.analyze)
+        self.start_btn.pack()
         # start_button.pack(pady=50)
 
     # def choose_folder(self):
@@ -57,7 +59,7 @@ class AnalysisApp:
     #     self.folder_path.set(folder_selected)
 
     def choose_file(self):
-        file_selected = filedialog.askopenfilename()
+        file_selected = filedialog.askopenfilename(filetypes=[('TIFF files','*.tif *.tiff'), ('All files','*.*')])
         self.file_path.set(file_selected)
 
     # def destination_folder(self):
@@ -69,8 +71,31 @@ class AnalysisApp:
         self.master.destroy()
   
     def analyze(self):
-        parameters = {"paths": {"file":self.file_path.get(), "folder":'',"dest": ''},"methods":{"singleimage": self.single_image.get()}}
-        Analysis_neu.analyze(parameters)
+        file_path = self.file_path.get()
+        if not file_path:
+            messagebox.showerror("No File!","Error! no file selected")
+            return
+        self.start_btn.config(state=tk.DISABLED)
+        self.choose_btn.config(state=tk.DISABLED)
+        self.display_message(f"Starting analysis for: {file_path}")
+        def worker():
+            try:
+                parameters = {"paths": {"file":file_path, "folder":'',"dest": ''},"methods":{"singleimage": self.single_image.get()}}
+                result = Analysis_neu.analyze(parameters)
+                def on_done():
+                    self.display_message("Analysis completed.")
+                    if result:
+                        messagebox.showinfo('Result:', f"Pore diameter {result['pore_diameter_um']} µm\nMax_Pore {result['max_pore_diameter_um']} µm\nPorosity {result['porosity_percent']} %")
+                    self.start_btn.config(state=tk.NORMAL)
+                    self.choose_btn.config(state=tk.NORMAL)
+                self.master.after(0, on_done)
+            except Exception as e:
+                def on_err():
+                    messagebox.showerror("Analysis failed", str(e))
+                    self.start_btn.config(state=tk.NORMAL)
+                    self.choose_btn.config(state=tk.NORMAL)
+                self.master.after(0, on_err)
+        threading.Thread(target=worker, daemon=True).start()
 
 if __name__ == "__main__":
     root = tk.Tk()
