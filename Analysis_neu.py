@@ -11,14 +11,18 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib as mpl
 import matplotlib.font_manager as fm
+import matplotlib as mpl
+import matplotlib.font_manager as fm
 from PIL import Image
 import tkinter as tk
 from tifffile import TiffFile
+import xml.etree.ElementTree as ET
 import xml.etree.ElementTree as ET
 from scipy.ndimage import distance_transform_edt
 import cv2
 import tempfile
 import pandas as pd
+import threading
 import threading
 
 from scipy import ndimage as ndi
@@ -28,6 +32,137 @@ from skimage.measure import label
 from kneed import KneeLocator
 from datetime import datetime
 
+
+def parse_fei_text_block(text):
+    sections = {}
+    current = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1].strip()
+            sections.setdefault(current, {})
+            continue
+        if "=" in line and current:
+            key, val = line.split("=", 1)
+            sections[current][key.strip()] = val.strip()
+    return sections
+
+def safe_float(section_dict, key):
+    if not section_dict:
+        return None
+    value = section_dict.get(key)
+    if value is None:
+        return None
+    try:
+        return float(str(value).replace(",", "."))
+    except Exception:
+        return None
+
+def _is_main_thread():
+    return threading.current_thread() is threading.main_thread()
+
+def _ensure_non_gui_backend():
+    try:
+        plt.switch_backend("Agg")
+    except Exception:
+        pass
+
+def _unit_to_microns_factor(unit_str):
+    if not unit_str:
+        return None
+    u = unit_str.strip().lower()
+    if u in ("µm", "um", "micron", "microns", "micrometer", "micrometers"):
+        return 1.0
+    if u in ("nm", "nanometer", "nanometers"):
+        return 1e-3
+    if u in ("mm", "millimeter", "millimeters"):
+        return 1e3
+    return None
+
+def _ome_physical_size_to_pixels_per_micron(ome_xml):
+    try:
+        root = ET.fromstring(ome_xml)
+    except Exception:
+        return None, None
+
+    # OME XML usually has a default namespace; strip or match by local-name
+    pixels_elem = None
+    for elem in root.iter():
+        if elem.tag.endswith("Pixels"):
+            pixels_elem = elem
+            break
+    if pixels_elem is None:
+        return None, None
+
+    psx = pixels_elem.attrib.get("PhysicalSizeX")
+    psy = pixels_elem.attrib.get("PhysicalSizeY")
+    ux = pixels_elem.attrib.get("PhysicalSizeXUnit")
+    uy = pixels_elem.attrib.get("PhysicalSizeYUnit")
+
+    if psx is None and psy is None:
+        return None, None
+
+    try:
+        psx_val = float(psx) if psx is not None else None
+        psy_val = float(psy) if psy is not None else None
+    except Exception:
+        return None, None
+
+    # PhysicalSize* is microns per pixel (or other unit), convert to pixels per micron
+    fx = _unit_to_microns_factor(ux) if psx_val is not None else None
+    fy = _unit_to_microns_factor(uy) if psy_val is not None else None
+
+    dx = (1.0 / (psx_val * fx)) if (psx_val is not None and fx) else None
+    dy = (1.0 / (psy_val * fy)) if (psy_val is not None and fy) else None
+
+    return dx, dy
+
+def _fei_pixels_per_micron(tiff_path):
+    try:
+        with Image.open(tiff_path) as img:
+            tags = img.tag_v2
+
+            fei_raw = tags.get(34682, None)
+            if fei_raw is None:
+                return None, None
+
+            if isinstance(fei_raw, bytes):
+                fei_text = fei_raw.decode("utf-8", errors="ignore")
+            else:
+                fei_text = str(fei_raw)
+
+            sections = parse_fei_text_block(fei_text)
+            scan_sec = sections.get("Scan", {})
+            ebeam_sec = sections.get("EBeam", {})
+
+            px_width_m = safe_float(scan_sec, "PixelWidth")
+            px_height_m = safe_float(scan_sec, "PixelHeight")
+
+            hfw_m = safe_float(scan_sec, "HorFieldsize") or safe_float(ebeam_sec, "HFW")
+            vfw_m = safe_float(scan_sec, "VerFieldsize") or safe_float(ebeam_sec, "VFW")
+
+            width, height = img.size
+    except Exception:
+        width, height = None, None
+        px_width_m = None
+        px_height_m = None
+        hfw_m = None
+        vfw_m = None
+
+    if px_width_m is None and hfw_m is not None and width:
+        px_width_m = hfw_m / float(width)
+    if px_height_m is None and vfw_m is not None and height:
+        px_height_m = vfw_m / float(height)
+
+    if px_width_m is None and px_height_m is None:
+        return None, None
+
+    dx = (1.0 / (px_width_m * 1e6)) if px_width_m else None
+    dy = (1.0 / (px_height_m * 1e6)) if px_height_m else None
+
+    return dx, dy
 
 def parse_fei_text_block(text):
     sections = {}
@@ -189,13 +324,42 @@ def extract_scale_info(tiff_path):
             pass
 
         # 2) Standard resolution tags (often pixels per unit)
+        # 1) OME-TIFF: PhysicalSizeX/Y in OME-XML (microns per pixel)
+        try:
+            ome_xml = tif.ome_metadata
+            if ome_xml:
+                dx, dy = _ome_physical_size_to_pixels_per_micron(ome_xml)
+                if dx and dy:
+                    return dx, dy
+                if dx and not dy:
+                    return dx, dx
+                if dy and not dx:
+                    return dy, dy
+        except Exception:
+            pass
+
+        # 1b) FEI-SEM tag block (PixelWidth/PixelHeight in meters)
+        try:
+            dx, dy = _fei_pixels_per_micron(tiff_path)
+            if dx and dy:
+                return dx, dy
+            if dx and not dy:
+                return dx, dx
+            if dy and not dx:
+                return dy, dy
+        except Exception:
+            pass
+
+        # 2) Standard resolution tags (often pixels per unit)
         try:
             x_resolution = tif.pages[0].tags['XResolution'].value
             y_resolution = tif.pages[0].tags['YResolution'].value
             return x_resolution[0] / x_resolution[1], y_resolution[0] / y_resolution[1]
+            return x_resolution[0] / x_resolution[1], y_resolution[0] / y_resolution[1]
         except KeyError:
             print("Standard resolution tags not found.")
 
+        # 3) ImageJ-specific metadata
         # 3) ImageJ-specific metadata
         try:
             ij_metadata = tif.imagej_metadata
@@ -248,6 +412,45 @@ def find_reasonable_scale_bar_length(image_width_pixels, dx_pixels_per_um, unit=
     label = f"{closest_length} {unit}"
 
     return closest_length, scale_bar_length_pixels, label
+        except Exception:
+            pass
+
+    print("Scale metadata not found. Using 1 px = 1 micron")
+    return 1, 1
+
+def choose_unit(diameters_um, threshold_um=1.0):
+    if diameters_um is None or len(diameters_um) == 0:
+        return "µm", 1.0
+    mean_um = float(np.mean(diameters_um))
+    if mean_um < threshold_um:
+        return "nm", 1000.0
+    return "µm", 1.0
+
+def convert_um(value_um, um_to_unit):
+    return value_um * um_to_unit
+
+def find_reasonable_scale_bar_length(image_width_pixels, dx_pixels_per_um, unit="µm", fraction_of_image=0.1):
+    """
+    Find a reasonable scale bar length given an image width in pixels and
+    pixels per micrometer (dx). The scale bar length is determined to be a
+    reasonable fraction of the image width.
+    """
+    if unit == "nm":
+        um_per_unit = 1e-3
+        nice_lengths = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000]
+    else:
+        um_per_unit = 1.0
+        nice_lengths = [0.5, 1, 2, 5, 10, 20, 50, 100, 150, 200, 500, 1000, 2000, 5000, 10000]
+
+    dx_pixels_per_unit = dx_pixels_per_um * um_per_unit
+    image_width_unit = image_width_pixels / dx_pixels_per_unit
+    desired_length_unit = image_width_unit * fraction_of_image
+
+    closest_length = min(nice_lengths, key=lambda x: abs(x - desired_length_unit))
+    scale_bar_length_pixels = closest_length * dx_pixels_per_unit
+    label = f"{closest_length} {unit}"
+
+    return closest_length, scale_bar_length_pixels, label
 def process_file(file_path):
     # Assuming the file contains numerical values, one per line
     # with open(file_path, 'r') as file:
@@ -257,6 +460,28 @@ def process_file(file_path):
             # include tests how the data looks like!
             #2D, bool,int,float - hand out error or correct.
     return array
+
+def _cleanup_binary(binary_img):
+    kernel = np.ones((3, 3), np.uint8)
+    closed_image = cv2.morphologyEx(binary_img, cv2.MORPH_CLOSE, kernel, iterations=1)
+    opened_image = cv2.morphologyEx(closed_image, cv2.MORPH_OPEN, kernel, iterations=1)
+    return opened_image
+
+def threshold_range_mask(image, low, high, pores_bright=True):
+    low_val = min(low, high)
+    high_val = max(low, high)
+    if pores_bright:
+        mask = (image >= low_val) & (image <= high_val)
+    else:
+        mask = (image >= low_val) & (image <= high_val)
+    return mask.astype("uint8")
+
+def threshold_single_mask(image, threshold, pores_bright=True):
+    if pores_bright:
+        mask = image >= threshold
+    else:
+        mask = image <= threshold
+    return mask.astype("uint8")
 
 def _cleanup_binary(binary_img):
     kernel = np.ones((3, 3), np.uint8)
@@ -587,6 +812,8 @@ def process_single_file(paths,save_path,plot):
         print(paths["file"])
         dx_res,dy_res = extract_scale_info(paths["file"])
         if dx_res!=dy_res:
+        dx_res,dy_res = extract_scale_info(paths["file"])
+        if dx_res!=dy_res:
             raise ValueError('Scale information mismatch: X and Y resolution differ')
         mpp_x = 1.0 / dx_res
         mpp_y = 1.0 / dy_res
@@ -594,6 +821,100 @@ def process_single_file(paths,save_path,plot):
 >>>>>>> Stashed changes
     else:
          tk.messagebox.showerror("No File!","Error! no file selected")
+    file_label = os.path.basename(paths["file"])
+    return analyze_binary_image(img, opened_image, dx_res, save_path, plot, file_label)
+
+def threshold_sweep_stats(image, low, high, pores_bright, dx_res, steps=50, diameter_scale=1.0):
+    thresholds = np.linspace(min(low, high), max(low, high), steps)
+    mean_diam_scaled_um = []
+    mean_diam_raw_um = []
+    max_diam_um = []
+    for t in thresholds:
+        mask = threshold_single_mask(image, t, pores_bright)
+        opened = _cleanup_binary(mask)
+        dist = distance_transform_edt(opened)
+        diam_um = (dist / dx_res) * 2
+        vals = diam_um[diam_um > 0]
+        if vals.size:
+            mean_raw = float(np.mean(vals))
+            mean_diam_raw_um.append(mean_raw)
+            mean_diam_scaled_um.append(mean_raw * diameter_scale)
+            max_diam_um.append(float(np.max(vals)))
+        else:
+            mean_diam_raw_um.append(0.0)
+            mean_diam_scaled_um.append(0.0)
+            max_diam_um.append(0.0)
+    return thresholds, np.array(mean_diam_scaled_um), np.array(max_diam_um), np.array(mean_diam_raw_um)
+
+def process_unthresholded_file(file_path, save_path, plot, threshold_params):
+    if not file_path or not os.path.isfile(file_path):
+        raise ValueError("No file selected")
+
+    with Image.open(file_path) as img:
+        raw = np.array(img)
+
+    dx_res, dy_res = extract_scale_info(file_path)
+    if dx_res != dy_res:
+        raise ValueError('Scale information mismatch: X and Y resolution differ')
+    mpp_x = 1.0 / dx_res
+    mpp_y = 1.0 / dy_res
+    print(f"Scale (mpp): X={mpp_x:.6g} µm/px, Y={mpp_y:.6g} µm/px")
+
+    low = threshold_params.get("low")
+    high = threshold_params.get("high")
+    pores_bright = bool(threshold_params.get("pores_bright", True))
+    sweep_steps = int(threshold_params.get("steps", 50))
+
+    if low is None or high is None:
+        raise ValueError("Threshold low/high required")
+
+    threshold_mid = (low + high) / 2.0
+    mask_mid = threshold_single_mask(raw, threshold_mid, pores_bright)
+    mask_loose = threshold_single_mask(raw, low, pores_bright)
+    mask_strict = threshold_single_mask(raw, high, pores_bright)
+    opened_mid = _cleanup_binary(mask_mid)
+    opened_loose = _cleanup_binary(mask_loose)
+    opened_strict = _cleanup_binary(mask_strict)
+
+    file_label = os.path.basename(file_path)
+
+    stats_loose = _compute_pore_stats(mask_loose, opened_loose, dx_res)
+    stats_strict = _compute_pore_stats(mask_strict, opened_strict, dx_res)
+    stats_mid = _compute_pore_stats(mask_mid, opened_mid, dx_res)
+
+    mean_loose = stats_loose["expectation_value_um"]
+    mean_strict = stats_strict["expectation_value_um"]
+    mean_mid = (mean_loose + mean_strict) / 2.0
+    # Std from the two threshold estimates (sqrt of variance)
+    std_from_threshold = float(np.sqrt(((mean_loose - mean_mid) ** 2 + (mean_strict - mean_mid) ** 2) / 2.0))
+
+    min_value_um = min(stats_loose["min_value_um"], stats_strict["min_value_um"])
+    max_value_um = max(stats_loose["max_value_um"], stats_strict["max_value_um"])
+    max_pore_um = max(
+        (np.max(stats_loose["dist_array"]) / dx_res * 2) if stats_loose["dist_array"].size else 0.0,
+        (np.max(stats_strict["dist_array"]) / dx_res * 2) if stats_strict["dist_array"].size else 0.0,
+    )
+
+    diameter_scale = 6 / 2.0
+    thresholds, mean_diam_um, max_diam_um, mean_raw_um = threshold_sweep_stats(
+        raw, low, high, pores_bright, dx_res, steps=sweep_steps, diameter_scale=diameter_scale
+    )
+    valid = np.concatenate([
+        stats_loose["diameter_scaled_um"],
+        stats_strict["diameter_scaled_um"],
+    ])
+    valid = valid[valid > 0]
+    unit, um_to_unit = choose_unit(valid)
+    # Distributions at the two threshold extremes (loose vs restrictive)
+    dist_loose = threshold_single_mask(raw, low, pores_bright)
+    dist_strict = threshold_single_mask(raw, high, pores_bright)
+    dist_loose = _cleanup_binary(dist_loose)
+    dist_strict = _cleanup_binary(dist_strict)
+    diam_loose_um = (distance_transform_edt(dist_loose) / dx_res) * 2 * diameter_scale
+    diam_strict_um = (distance_transform_edt(dist_strict) / dx_res) * 2 * diameter_scale
+    diam_loose_um = diam_loose_um[diam_loose_um > 0]
+    diam_strict_um = diam_strict_um[diam_strict_um > 0]
+
     file_label = os.path.basename(paths["file"])
     return analyze_binary_image(img, opened_image, dx_res, save_path, plot, file_label)
 
@@ -765,10 +1086,114 @@ def process_unthresholded_file(file_path, save_path, plot, threshold_params):
             alpha=0.45,
             label="Restrictive"
         )
+        show_plots = bool(_is_main_thread())
+        if not show_plots:
+            _ensure_non_gui_backend()
+
+        # Artificial Pore Segmentation (loose vs restrictive)
+        fig, axes = plt.subplots(1, 2, figsize=(7.15, 5.00))
+        for ax, stats, label in zip(
+            axes,
+            [stats_loose, stats_strict],
+            ["Loose threshold", "Restrictive threshold"]
+        ):
+            scale_bar_length_unit, scale_bar_length_pixels, scale_bar_label = find_reasonable_scale_bar_length(
+                stats["img"].shape[1], dx_res, unit=unit
+            )
+            bar_height = max(1, int(stats["img"].shape[0] * 0.012))
+            bar_start_x = stats["img"].shape[1] - scale_bar_length_pixels - bar_height
+            bar_start_y = stats["img"].shape[0] - 2 * bar_height
+            scale_bar = plt.Rectangle((bar_start_x, bar_start_y), scale_bar_length_pixels, bar_height, color='white')
+
+            canvas_ws = np.zeros_like(stats["img"], dtype=float)
+            for j in range(np.max(stats["labels_ws"])):
+                canvas_ws[stats["labels_ws"] == j] = convert_um(
+                    np.max(stats["dist_array"][stats["labels_ws"] == j]) * 2 / dx_res, um_to_unit
+                )
+            canvas_ws_masked = np.ma.masked_where(stats["labels_ws"] == 0, canvas_ws)
+            ax.imshow(stats["img"], alpha=1.0, cmap='gray', vmin=0, vmax=1)
+            im = ax.imshow(canvas_ws_masked, alpha=0.9, cmap='jet')
+            ax.add_patch(scale_bar)
+            ax.text(bar_start_x, bar_start_y, scale_bar_label, color='black', verticalalignment='top')
+            ax.set_title(label)
+            ax.axis("off")
+        cbar = fig.colorbar(im, ax=axes.ravel().tolist(), label=f"Pore diameter [{unit}]")
+        fig.suptitle("Artificial Pore Segmentation")
+        _save_figure(save_path, "Watershed Pore segmented")
+        if show_plots:
+            plt.show()
+        else:
+            plt.close()
+
+        # Pore Diameter Distribution (loose vs restrictive)
+        plt.figure()
+        hist_loose, bins_loose = np.histogram(stats_loose["diameter_scaled_um"], bins=40, density=True)
+        hist_strict, bins_strict = np.histogram(stats_strict["diameter_scaled_um"], bins=40, density=True)
+        bin_mid_loose = (bins_loose[:-1] + bins_loose[1:]) / 2
+        bin_mid_strict = (bins_strict[:-1] + bins_strict[1:]) / 2
+        plt.plot(convert_um(bin_mid_loose, um_to_unit), hist_loose, color=PALETTE["mean"]["base"], label='Loose')
+        plt.plot(convert_um(bin_mid_strict, um_to_unit), hist_strict, color=PALETTE["max"]["base"], label='Restrictive')
+        plt.title("Pore Diameter Distribution")
+        plt.xlabel(f'Diameter in [{unit}]')
+        plt.legend()
+        _save_figure(save_path, "Histogram")
+        if show_plots:
+            plt.show()
+        else:
+            plt.close()
+
+        # Sampling distribution (loose vs restrictive)
+        plt.figure()
+        plt.hist(
+            convert_um(stats_loose["sampling_data"], um_to_unit),
+            bins=50,
+            histtype="stepfilled",
+            edgecolor=PALETTE["mean"]["dark"],
+            color=PALETTE["mean"]["base"],
+            alpha=0.6,
+            label="Loose"
+        )
+        plt.hist(
+            convert_um(stats_strict["sampling_data"], um_to_unit),
+            bins=50,
+            histtype="stepfilled",
+            edgecolor=PALETTE["max"]["dark"],
+            color=PALETTE["max"]["base"],
+            alpha=0.45,
+            label="Restrictive"
+        )
         plt.title('Poresize Distribution')
+        plt.xlabel(f'Pore diameter in [{unit}]')
         plt.xlabel(f'Pore diameter in [{unit}]')
         plt.ylabel('Density')
         plt.legend()
+        _save_figure(save_path, "Sampling distribution")
+        if show_plots:
+            plt.show()
+        else:
+            plt.close()
+
+        # Max pore diameter histogram (loose vs restrictive)
+        plt.figure()
+        plt.hist(
+            convert_um(stats_loose["labels_max_ws"], um_to_unit),
+            bins=50,
+            histtype="stepfilled",
+            edgecolor=PALETTE["mean"]["dark"],
+            color=PALETTE["mean"]["base"],
+            alpha=0.6,
+            label='Loose'
+        )
+        plt.hist(
+            convert_um(stats_strict["labels_max_ws"], um_to_unit),
+            bins=50,
+            histtype="stepfilled",
+            edgecolor=PALETTE["max"]["dark"],
+            color=PALETTE["max"]["base"],
+            alpha=0.45,
+            label='Restrictive'
+        )
+        plt.xlabel(f"Max diameter in [{unit}]")
         _save_figure(save_path, "Sampling distribution")
         if show_plots:
             plt.show()
@@ -912,6 +1337,9 @@ def process_folder_thresholded(folder_path, save_path):
                 
 def analyze(parameters,plot = True):
 
+    paths = parameters.get("paths", {})
+    methods = parameters.get("methods", {})
+    threshold_params = parameters.get("threshold", {})
     paths = parameters.get("paths", {})
     methods = parameters.get("methods", {})
     threshold_params = parameters.get("threshold", {})
