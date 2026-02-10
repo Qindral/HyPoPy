@@ -13,7 +13,10 @@ from PIL import Image
 import tkinter as tk
 from tifffile import TiffFile
 from scipy.ndimage import distance_transform_edt
-import cv2
+try:
+    import cv2
+except ModuleNotFoundError:
+    cv2 = None
 import tempfile
 import pandas as pd
 
@@ -23,6 +26,30 @@ from skimage.feature import peak_local_max
 from skimage.measure import label
 from kneed import KneeLocator
 from datetime import datetime
+
+
+def _morphology_close_open(binary_image):
+    kernel = np.ones((3, 3), np.uint8)
+    if cv2 is not None:
+        closed_image = cv2.morphologyEx(binary_image, cv2.MORPH_CLOSE, kernel, iterations=1)
+        return cv2.morphologyEx(closed_image, cv2.MORPH_OPEN, kernel, iterations=1)
+
+    structure = np.ones((3, 3), dtype=bool)
+    closed_image = ndi.binary_closing(binary_image > 0, structure=structure, iterations=1)
+    opened_image = ndi.binary_opening(closed_image, structure=structure, iterations=1)
+    return opened_image.astype(binary_image.dtype)
+
+
+def _draw_filled_circle(image, center, radius, color):
+    radius = max(int(radius), 0)
+    if cv2 is not None:
+        return cv2.circle(image, center, radius, color, -1)
+
+    canvas = image.copy()
+    yy, xx = np.ogrid[:canvas.shape[0], :canvas.shape[1]]
+    mask = (xx - center[0]) ** 2 + (yy - center[1]) ** 2 <= radius ** 2
+    canvas[mask] = color
+    return canvas
 
 
 def extract_scale_info(tiff_path):
@@ -117,6 +144,7 @@ def find_borders(label_array):
                 current_label != label_array[i, j+1] or
                 current_label != label_array[i, j-1]):
                 borders[i, j] = True
+    return borders
                 
 def find_reasonable_scale_bar_length(image_width_pixels, dx, fraction_of_image=0.1):
     """
@@ -165,24 +193,20 @@ def process_single_file(paths,save_path,plot):
     elif paths["file"]:
         # check image
         if paths["file"][-4:]!='.tif':
-            tk.messagebox.showerror("No Tif!","Error! not a '.tif'")
+            raise ValueError("Selected file is not a .tif")
 
-            
-        tk.messagebox.showinfo("File selected",f"file  {paths['file']} is chosen")
+        
         img = load_image_into_array(paths["file"])
 
         if len(np.unique(img.flatten()))!=2:
-            tk.messagebox.showerror("Tif is not segmented!")
-        kernel = np.ones((3,3), np.uint8)
-        
-        closed_image = cv2.morphologyEx(img, cv2.MORPH_CLOSE, kernel, iterations=1)
-        opened_image = cv2.morphologyEx(closed_image, cv2.MORPH_OPEN, kernel, iterations=1)
+            raise ValueError("Image is not binary/segmented (expects exactly two unique values)")
+        opened_image = _morphology_close_open(img)
 
         #dx_res: its value is given in pixels per micron
         print(paths["file"])
         dx_res,dy_res = extract_scale_info(paths["file"]) 
         if dx_res!=dy_res: 
-            tk.messagebox.showerror('Scaleinformation','ScaleX and ScaleY are not equal')
+            raise ValueError('Scale information mismatch: X and Y resolution differ')
     else:
          tk.messagebox.showerror("No File!","Error! no file selected")
     img = img.astype('uint8')
@@ -233,7 +257,7 @@ def process_single_file(paths,save_path,plot):
         plt.imshow(img, cmap='gray', alpha=0.5)
         img_c = np.zeros((img.shape[0], img.shape[1], 3))
         img_c[:, :, 0] = img
-        canvas = cv2.circle(img_c, (600, 600), int(expectation_value/2*dx_res), (0, 0, 255), -1)
+        canvas = _draw_filled_circle(img_c, (600, 600), expectation_value/2*dx_res, (0, 0, 255))
         # canvas = cv2.circle(img_c, (600, 600), int((expectation_value+standard_error)/2), (0, 0, 255,.3), -1)
         plt.imshow(canvas)
         plt.gca().add_patch(scale_bar)
@@ -348,19 +372,18 @@ def process_single_file(paths,save_path,plot):
         cv_data.to_csv(file_path+'.csv', index=False, sep=';', decimal=',')
         
         if not paths["file"] == 'dummy':
-            tk.messagebox.showinfo('Result:',f"Pore diameter {expectation_value} µm \n Max_Pore {np.round(np.max(dist_array)/dx_res*2,4)} µm")
-            # with tempfile.NamedTemporaryFile(delete=False, mode='w+', suffix='.txt') as tmpfile:
             with open(os.path.join(save_path,'Results.txt'), 'w') as file:    
-                file.write(text_data) # text
-            # with tempfile.NamedTemporaryFile(delete=False, mode='w+', newline='', suffix='.csv') as tmpfile:
-            #     writer = csv.writer(tmpfile) # tabele
-            #     writer.writerows(rows)
-                
-                
-            # Provide the user with instructions to save the file permanently
-            tk.messagebox.showinfo('Result:',f"Results files are created at {file_path}. Please move this file to a permanent location.")
-        else:
-            tk.messagebox.showinfo('Result:',f"Pore diameter {expectation_value} µm \n Max_Pore {np.round(max(diameter_array)/3,2)}")
+                file.write(text_data)
+        # Return structured results instead of using UI dialogs
+        return {
+            'file': paths.get('file', 'dummy'),
+            'save_base': file_path,
+            'pore_diameter_um': float(np.round(expectation_value, 5)),
+            'porosity_percent': float(Porosity),
+            'num_pores': int(np.max(labels)),
+            'num_pores_ws': int(np.max(labels_ws)),
+            'max_pore_diameter_um': float(np.round(np.max(dist_array)/dx_res*2, 4)),
+        }
                         
                 
 def analyze(parameters,plot = True):
@@ -373,7 +396,7 @@ def analyze(parameters,plot = True):
     if not os.path.exists(save_path):
         os.makedirs(save_path)
     if methods["singleimage"]:
-        process_single_file(paths, save_path, plot)
+        return process_single_file(paths, save_path, plot)
         
         
 
@@ -384,7 +407,7 @@ def analyze(parameters,plot = True):
             
 
             for file in files:
-                    if paths["file"][-4:]!='.tif': continue
+                    if file[-4:]!='.tif': continue
                     path = os.path.join(save_path,file[:-4])
                     if not os.path.exists(path):
                         os.makedirs(path)
