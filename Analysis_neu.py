@@ -13,7 +13,10 @@ from PIL import Image
 import tkinter as tk
 from tifffile import TiffFile
 from scipy.ndimage import distance_transform_edt
-import cv2
+try:
+    import cv2
+except ModuleNotFoundError:
+    cv2 = None
 import tempfile
 import pandas as pd
 
@@ -23,6 +26,30 @@ from skimage.feature import peak_local_max
 from skimage.measure import label
 from kneed import KneeLocator
 from datetime import datetime
+
+
+def _morphology_close_open(binary_image):
+    kernel = np.ones((3, 3), np.uint8)
+    if cv2 is not None:
+        closed_image = cv2.morphologyEx(binary_image, cv2.MORPH_CLOSE, kernel, iterations=1)
+        return cv2.morphologyEx(closed_image, cv2.MORPH_OPEN, kernel, iterations=1)
+
+    structure = np.ones((3, 3), dtype=bool)
+    closed_image = ndi.binary_closing(binary_image > 0, structure=structure, iterations=1)
+    opened_image = ndi.binary_opening(closed_image, structure=structure, iterations=1)
+    return opened_image.astype(binary_image.dtype)
+
+
+def _draw_filled_circle(image, center, radius, color):
+    radius = max(int(radius), 0)
+    if cv2 is not None:
+        return cv2.circle(image, center, radius, color, -1)
+
+    canvas = image.copy()
+    yy, xx = np.ogrid[:canvas.shape[0], :canvas.shape[1]]
+    mask = (xx - center[0]) ** 2 + (yy - center[1]) ** 2 <= radius ** 2
+    canvas[mask] = color
+    return canvas
 
 
 def extract_scale_info(tiff_path):
@@ -173,10 +200,7 @@ def process_single_file(paths,save_path,plot):
 
         if len(np.unique(img.flatten()))!=2:
             raise ValueError("Image is not binary/segmented (expects exactly two unique values)")
-        kernel = np.ones((3,3), np.uint8)
-        
-        closed_image = cv2.morphologyEx(img, cv2.MORPH_CLOSE, kernel, iterations=1)
-        opened_image = cv2.morphologyEx(closed_image, cv2.MORPH_OPEN, kernel, iterations=1)
+        opened_image = _morphology_close_open(img)
 
         #dx_res: its value is given in pixels per micron
         print(paths["file"])
@@ -233,7 +257,7 @@ def process_single_file(paths,save_path,plot):
         plt.imshow(img, cmap='gray', alpha=0.5)
         img_c = np.zeros((img.shape[0], img.shape[1], 3))
         img_c[:, :, 0] = img
-        canvas = cv2.circle(img_c, (600, 600), int(expectation_value/2*dx_res), (0, 0, 255), -1)
+        canvas = _draw_filled_circle(img_c, (600, 600), expectation_value/2*dx_res, (0, 0, 255))
         # canvas = cv2.circle(img_c, (600, 600), int((expectation_value+standard_error)/2), (0, 0, 255,.3), -1)
         plt.imshow(canvas)
         plt.gca().add_patch(scale_bar)
