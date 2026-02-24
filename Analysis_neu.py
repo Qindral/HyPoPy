@@ -25,6 +25,7 @@ from scipy import ndimage as ndi
 from skimage.segmentation import watershed
 from skimage.feature import peak_local_max
 from skimage.measure import label
+from skimage.morphology import remove_small_objects
 from kneed import KneeLocator
 from datetime import datetime
 
@@ -248,12 +249,13 @@ def find_reasonable_scale_bar_length(image_width_pixels, dx_pixels_per_um, unit=
     label = f"{closest_length} {unit}"
 
     return closest_length, scale_bar_length_pixels, label
+
 def process_file(file_path):
     # Assuming the file contains numerical values, one per line
     # with open(file_path, 'r') as file:
     with Image.open(file_path) as img:
             array = np.array(img)
-            
+
             # include tests how the data looks like!
             #2D, bool,int,float - hand out error or correct.
     return array
@@ -262,7 +264,8 @@ def _cleanup_binary(binary_img):
     kernel = np.ones((3, 3), np.uint8)
     closed_image = cv2.morphologyEx(binary_img, cv2.MORPH_CLOSE, kernel, iterations=1)
     opened_image = cv2.morphologyEx(closed_image, cv2.MORPH_OPEN, kernel, iterations=1)
-    return opened_image
+    cleaned = remove_small_objects(opened_image.astype(bool), min_size=2).astype(np.uint8)
+    return cleaned
 
 def threshold_range_mask(image, low, high, pores_bright=True):
     low_val = min(low, high)
@@ -310,67 +313,27 @@ def calculate_distance_transform(array):
     # Calculate the distance transform
     distance_array = distance_transform_edt(inverted_array)
 
-    return distance_array        
+    return distance_array
 
 def find_borders(label_array):
     # Create an empty array to store the border markings
     borders = np.zeros_like(label_array, dtype=bool)
-    
+
     # Get the dimensions of the label array
     rows, cols = label_array.shape
-    
+
     # Iterate over each pixel in the array (excluding the edges)
     for i in range(1, rows-1):
         for j in range(1, cols-1):
             # Get the current label
             current_label = label_array[i, j]
-            
+
             # Check the neighbors; if any neighbor has a different label, mark this pixel as a border
             if (current_label != label_array[i+1, j] or
                 current_label != label_array[i-1, j] or
                 current_label != label_array[i, j+1] or
                 current_label != label_array[i, j-1]):
                 borders[i, j] = True
-<<<<<<< Updated upstream
-                
-def find_reasonable_scale_bar_length(image_width_pixels, dx, fraction_of_image=0.1):
-    """
-    Find a reasonable scale bar length given an image width in pixels and
-    pixels per micrometer (dx). The scale bar length is determined to be a
-    reasonable fraction of the image width.
-    
-    Parameters:
-    - image_width_pixels: Width of the image in pixels.
-    - dx: Number of pixels per micrometer.
-    - fraction_of_image: Desired fraction of the image width for the scale bar.
-    
-    Returns:
-    - A reasonable scale bar length in micrometers or millimeters.
-    """
-    # Convert image width from pixels to micrometers
-    image_width_um = image_width_pixels / dx
-    
-    # Desired scale bar length in micrometers, as a fraction of the image width
-    desired_length_um = image_width_um * fraction_of_image
-    
-    # Define a set of "nice" scale bar lengths in micrometers and millimeters
-    nice_lengths_um_mm = [1, 2, 5, 10, 20, 50, 100,150, 200, 500, 1000, 2000, 5000, 10000]  # Up to 10 mm
-    
-    # Find the closest "nice" length to our desired length
-    closest_length = min(nice_lengths_um_mm, key=lambda x: abs(x - desired_length_um))
-    
-    # Check if we should use mm for the label
-    if closest_length >= 1000:
-        label = f'{closest_length / 1000} mm'
-    else:
-        label = f'{closest_length} µm'
-    
-    # Convert the chosen length back to pixels for drawing
-    scale_bar_length_pixels = closest_length * dx
-    
-    return closest_length, scale_bar_length_pixels, label
-              
-=======
     return borders
 
 def _compute_pore_stats(img, opened_image, dx_res, correction_factor=6):
@@ -550,50 +513,34 @@ def analyze_binary_image(img, opened_image, dx_res, save_path, plot, file_label)
         'max_pore_diameter_unit': unit,
     }
 
->>>>>>> Stashed changes
-def process_single_file(paths,save_path,plot):
+def process_single_file(paths, save_path, plot):
     if paths["file"] == 'dummy':
         opened_image = paths["image"]
         img = opened_image
         dx_res = paths["dx"]
     elif paths["file"]:
         # check image
-        if paths["file"][-4:]!='.tif':
-            tk.messagebox.showerror("No Tif!","Error! not a '.tif'")
+        if paths["file"][-4:] != '.tif':
+            tk.messagebox.showerror("No Tif!", "Error! not a '.tif'")
 
-            
-        tk.messagebox.showinfo("File selected",f"file  {paths['file']} is chosen")
+        tk.messagebox.showinfo("File selected", f"file  {paths['file']} is chosen")
         img = load_image_into_array(paths["file"])
 
-        if len(np.unique(img.flatten()))!=2:
-<<<<<<< Updated upstream
-            tk.messagebox.showerror("Tif is not segmented!")
-        kernel = np.ones((3,3), np.uint8)
-        
-        closed_image = cv2.morphologyEx(img, cv2.MORPH_CLOSE, kernel, iterations=1)
-        opened_image = cv2.morphologyEx(closed_image, cv2.MORPH_OPEN, kernel, iterations=1)
-
-        #dx_res: its value is given in pixels per micron
-        print(paths["file"])
-        dx_res,dy_res = extract_scale_info(paths["file"]) 
-        if dx_res!=dy_res: 
-            tk.messagebox.showerror('Scaleinformation','ScaleX and ScaleY are not equal')
-=======
+        if len(np.unique(img.flatten())) != 2:
             raise ValueError("Image is not binary/segmented (expects exactly two unique values)")
         img = (img > 0).astype("uint8")
         opened_image = _cleanup_binary(img)
 
         #dx_res: its value is given in pixels per micron
         print(paths["file"])
-        dx_res,dy_res = extract_scale_info(paths["file"])
-        if dx_res!=dy_res:
+        dx_res, dy_res = extract_scale_info(paths["file"])
+        if dx_res != dy_res:
             raise ValueError('Scale information mismatch: X and Y resolution differ')
         mpp_x = 1.0 / dx_res
         mpp_y = 1.0 / dy_res
         print(f"Scale (mpp): X={mpp_x:.6g} µm/px, Y={mpp_y:.6g} µm/px")
->>>>>>> Stashed changes
     else:
-         tk.messagebox.showerror("No File!","Error! no file selected")
+        tk.messagebox.showerror("No File!", "Error! no file selected")
     file_label = os.path.basename(paths["file"])
     return analyze_binary_image(img, opened_image, dx_res, save_path, plot, file_label)
 
@@ -820,26 +767,6 @@ def process_unthresholded_file(file_path, save_path, plot, threshold_params):
         else:
             plt.close()
 
-<<<<<<< Updated upstream
-        
-        # Save the DataFrame to a csv file
-        cv_data.to_csv(file_path+'.csv', index=False, sep=';', decimal=',')
-        
-        if not paths["file"] == 'dummy':
-            tk.messagebox.showinfo('Result:',f"Pore diameter {expectation_value} µm \n Max_Pore {np.round(np.max(dist_array)/dx_res*2,4)} µm")
-            # with tempfile.NamedTemporaryFile(delete=False, mode='w+', suffix='.txt') as tmpfile:
-            with open(os.path.join(save_path,'Results.txt'), 'w') as file:    
-                file.write(text_data) # text
-            # with tempfile.NamedTemporaryFile(delete=False, mode='w+', newline='', suffix='.csv') as tmpfile:
-            #     writer = csv.writer(tmpfile) # tabele
-            #     writer.writerows(rows)
-                
-                
-            # Provide the user with instructions to save the file permanently
-            tk.messagebox.showinfo('Result:',f"Results files are created at {file_path}. Please move this file to a permanent location.")
-        else:
-            tk.messagebox.showinfo('Result:',f"Pore diameter {expectation_value} µm \n Max_Pore {np.round(max(diameter_array)/3,2)}")
-=======
         plt.figure()
         plt.hist(
             convert_um(diam_loose_um, um_to_unit),
@@ -907,10 +834,9 @@ def process_folder_thresholded(folder_path, save_path):
         if result:
             results.append(result)
     return results
->>>>>>> Stashed changes
-                        
-                
-def analyze(parameters,plot = True):
+
+
+def analyze(parameters, plot=True):
 
     paths = parameters.get("paths", {})
     methods = parameters.get("methods", {})
@@ -920,12 +846,7 @@ def analyze(parameters,plot = True):
     save_path = os.path.join(executable_path, f"Results{date}")
     if not os.path.exists(save_path):
         os.makedirs(save_path)
-<<<<<<< Updated upstream
-    if methods["singleimage"]:
-        process_single_file(paths, save_path, plot)
-        
-        
-=======
+
     mode = methods.get("mode")
     if mode is None:
         mode = "single_thresholded" if methods.get("singleimage") else "folder_thresholded"
@@ -936,9 +857,9 @@ def analyze(parameters,plot = True):
         return process_folder_thresholded(paths.get("folder"), save_path)
     if mode == "single_unthresholded":
         return process_unthresholded_file(paths.get("file"), save_path, plot, threshold_params)
->>>>>>> Stashed changes
 
     raise ValueError(f"Unknown mode: {mode}")
+
 def _register_local_fonts():
     base_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = [
@@ -955,15 +876,6 @@ def _register_local_fonts():
                 except Exception:
                     pass
 
-<<<<<<< Updated upstream
-            for file in files:
-                    if paths["file"][-4:]!='.tif': continue
-                    path = os.path.join(save_path,file[:-4])
-                    if not os.path.exists(path):
-                        os.makedirs(path)
-                    # self.display_message(f"Analysis of {file} started \n")
-                    process_single_file(file, path, plot)
-=======
 def _select_font_family(preferred):
     names = {f.name for f in fm.fontManager.ttflist}
     lower_map = {n.lower(): n for n in names}
@@ -974,7 +886,6 @@ def _select_font_family(preferred):
         if name.lower() in lower_map:
             return lower_map[name.lower()]
     return "DejaVu Sans"
->>>>>>> Stashed changes
 
 def _apply_styleguide():
     _register_local_fonts()

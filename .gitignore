@@ -160,3 +160,6 @@ cython_debug/
 #.idea/
 /Results20260203
 /Results20260202
+*.pdf
+*.png
+*.svg

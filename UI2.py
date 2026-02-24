@@ -6,12 +6,7 @@ Created on Wed Mar 20 13:19:31 2024
 """
 import os
 import tkinter as tk
-<<<<<<< Updated upstream
-from tkinter import filedialog
-# from tkinter import ttk
-=======
 from tkinter import filedialog, messagebox
->>>>>>> Stashed changes
 import threading
 import numpy as np
 from PIL import Image, ImageTk
@@ -142,7 +137,6 @@ class ThresholdDialog(tk.Toplevel):
 
 class AnalysisApp:
     def __init__(self, master):
-        # super().__init__()
         self.master = master
         self.master.geometry('900x700')
         master.title("Analysis Tool")
@@ -156,15 +150,13 @@ class AnalysisApp:
         self.table_area = tk.Text(master, height=12, width=100)
         self.table_area.pack(pady=(0, 10))
         self.table_area.config(state=tk.DISABLED)
-        
+
     def display_message(self, message):
-        """
-        Display a message in the message area.
-        """
-        self.message_area.config(state=tk.NORMAL)  # Enable text area to modify it
-        self.message_area.insert(tk.END, message + "\n")  # Add message
-        self.message_area.config(state=tk.DISABLED)  # Disable editing again
-        self.message_area.see(tk.END)  # Auto-scroll to the end
+        """Display a message in the message area."""
+        self.message_area.config(state=tk.NORMAL)
+        self.message_area.insert(tk.END, message + "\n")
+        self.message_area.config(state=tk.DISABLED)
+        self.message_area.see(tk.END)
 
     def display_result_text(self, result, title="Result"):
         if not result:
@@ -191,17 +183,11 @@ class AnalysisApp:
         )
         self.message_area.config(state=tk.DISABLED)
         self.message_area.see(tk.END)
+
     def setup_widgets(self):
         self.file_path = tk.StringVar()
-<<<<<<< Updated upstream
-        tk.Button(self.master, text="Choose File", command=self.choose_file).pack()
-        
-        # self.dest_folder_path = tk.StringVar()
-        # tk.Button(self.master, text="Destination Folder", command=self.destination_folder).pack()
-=======
         self.folder_path = tk.StringVar()
         self.buttons = []
->>>>>>> Stashed changes
 
         select_frame = tk.Frame(self.master)
         select_frame.pack(pady=5, fill=tk.X)
@@ -212,12 +198,6 @@ class AnalysisApp:
         self.folder_btn.pack(side=tk.LEFT, padx=5)
         self.buttons.append(self.folder_btn)
 
-<<<<<<< Updated upstream
-        # Trigger analysis
-        #start_button = 
-        tk.Button(self.master, text="Start Analysis", command=self.analyze).pack()
-        # start_button.pack(pady=50)
-=======
         action_frame = tk.Frame(self.master)
         action_frame.pack(pady=5, fill=tk.X)
         self.single_btn = tk.Button(action_frame, text="Single File (thresholded)", command=self.analyze_single_thresholded)
@@ -229,11 +209,6 @@ class AnalysisApp:
         self.unthreshold_btn = tk.Button(action_frame, text="Single File (unthresholded)", command=self.analyze_unthresholded)
         self.unthreshold_btn.pack(side=tk.LEFT, padx=5)
         self.buttons.append(self.unthreshold_btn)
->>>>>>> Stashed changes
-
-    # def choose_folder(self):
-    #     folder_selected = filedialog.askdirectory()
-    #     self.folder_path.set(folder_selected)
 
     def choose_file(self):
         file_selected = filedialog.askopenfilename()
@@ -247,19 +222,9 @@ class AnalysisApp:
         if folder_selected:
             self.display_message(f"Selected folder: {folder_selected}")
 
-    # def destination_folder(self):
-    #     dest_folder_selected = filedialog.askdirectory()
-    #     self.dest_folder_path.set(dest_folder_selected)
-        
     def on_close(self, *args, **kwargs):
         plt.close('all')
         self.master.destroy()
-<<<<<<< Updated upstream
-  
-    def analyze(self):
-        parameters = {"paths": {"file":self.file_path.get(), "folder":'',"dest": ''},"methods":{"singleimage": self.single_image.get()}}
-        Analysis_neu.analyze(parameters)
-=======
 
     def set_buttons_state(self, state):
         for btn in self.buttons:
@@ -322,7 +287,6 @@ class AnalysisApp:
                     self.set_buttons_state(tk.NORMAL)
                 self.master.after(0, on_err)
         threading.Thread(target=worker, daemon=True).start()
->>>>>>> Stashed changes
 
     def analyze_unthresholded(self):
         file_path = self.file_path.get()
