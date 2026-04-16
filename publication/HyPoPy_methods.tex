@@ -1,0 +1,397 @@
+\documentclass[12pt, a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{geometry}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\geometry{left=3cm, right=3cm, top=3cm, bottom=3cm}
+
+%% Python listing style
+\definecolor{codegray}{rgb}{0.95,0.95,0.95}
+\definecolor{codeblue}{rgb}{0.0,0.25,0.85}
+\definecolor{codegreen}{rgb}{0.1,0.5,0.1}
+\lstset{
+  language=Python,
+  backgroundcolor=\color{codegray},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{codeblue}\bfseries,
+  commentstyle=\color{codegreen}\itshape,
+  stringstyle=\color{orange!80!black},
+  breaklines=true,
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  captionpos=b,
+  showstringspaces=false,
+}
+
+\title{Pore Size Quantification via Euclidean Distance Transform and
+       Watershed Segmentation\\[0.5em]
+       \large Methods Section -- HyPoPy}
+
+\author{AUTHOR ONE \and AUTHOR TWO}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Pore Size Calculation}
+\label{sec:pore_size}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+Pore sizes were extracted from binary segmentation masks using the
+\textbf{Euclidean Distance Transform} (EDT) followed by marker-controlled
+\textbf{watershed segmentation}. All steps are implemented in the open-source
+package HyPoPy~\cite{hypopy}. The following sections describe the individual
+calculation steps; preprocessing (binarisation, morphological cleaning) and
+figure generation are not discussed here.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Image Scale and Physical Units}
+\label{sec:scale}
+% ─────────────────────────────────────────────────────────────────────────────
+
+TIFF metadata is parsed automatically to obtain the spatial calibration factor
+$s$ [\si{px\per\micro\metre}], i.e.\ the number of pixels per micrometre. The
+parser queries, in order of priority:
+(i)~OME-TIFF \texttt{PhysicalSizeX/Y};
+(ii)~FEI-SEM proprietary tag~34682 (\texttt{PixelWidth} or
+\texttt{HorFieldsize/image\_width});
+(iii)~standard TIFF \texttt{XResolution}/\texttt{YResolution} tags; and
+(iv)~ImageJ \texttt{spacing} metadata.
+If no valid scale is found, $s = 1\ \si{px\per\micro\metre}$ is assumed and
+the user is notified.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Euclidean Distance Transform}
+\label{sec:edt}
+% ─────────────────────────────────────────────────────────────────────────────
+
+Let $B \in \{0,1\}^{H \times W}$ denote the cleaned binary mask, where
+$B(x,y) = 1$ for pore pixels and $B(x,y) = 0$ for the solid matrix. The
+Euclidean distance transform assigns to every pore pixel its distance to the
+nearest background pixel:
+
+\begin{equation}
+  \mathrm{EDT}(x,y) =
+  \min_{\mathbf{q}\,:\,B(\mathbf{q})=0}
+  \left\lVert (x,y) - \mathbf{q} \right\rVert_2,
+  \qquad B(x,y) = 1.
+  \label{eq:edt}
+\end{equation}
+
+$\mathrm{EDT}(x,y)$ is thus the local pore radius in pixels at position
+$(x,y)$, measured as the radius of the largest circle centred at $(x,y)$ that
+fits entirely within the pore.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Pixel-wise Pore Diameter and Correction Factor}
+\label{sec:diameter}
+% ─────────────────────────────────────────────────────────────────────────────
+
+The raw (uncorrected) pore diameter at pixel $(x,y)$ in physical units is
+
+\begin{equation}
+  d_\mathrm{raw}(x,y) = \frac{2\,\mathrm{EDT}(x,y)}{s},
+  \label{eq:d_raw}
+\end{equation}
+
+\noindent where the factor of 2 converts radius to diameter and $s$
+[\si{px\per\micro\metre}] is the calibration factor from \cref{sec:scale}.
+Only pixels with $d_\mathrm{raw} > 0$ (i.e.\ pore pixels) are retained.
+
+Because the EDT applied to a 2D projection underestimates the true 3D pore
+diameter (the cross-section plane rarely passes through the centre of a
+spherical pore), a correction factor $c$ is applied:
+
+\begin{equation}
+  d(x,y) = d_\mathrm{raw}(x,y) \cdot \frac{c}{2},
+  \label{eq:d_corrected}
+\end{equation}
+
+\noindent with $c = 6$ as default. Combining \cref{eq:d_raw,eq:d_corrected}
+yields the effective diameter
+
+\begin{equation}
+  \boxed{d(x,y) = \frac{c \cdot \mathrm{EDT}(x,y)}{s}.}
+  \label{eq:d_final}
+\end{equation}
+
+The statistical summary reported per image is
+
+\begin{align}
+  \bar{d}   &= \frac{1}{N}\sum_{(x,y):\,B=1} d(x,y), \label{eq:mean} \\
+  \sigma_d  &= \sqrt{\frac{1}{N}\sum_{(x,y):\,B=1}
+               \bigl(d(x,y)-\bar{d}\bigr)^2},          \label{eq:std}
+\end{align}
+
+\noindent where $N$ is the total number of pore pixels with
+$\mathrm{EDT} > 0$.
+
+\paragraph{Histogram.}
+The pore diameter distribution is computed from the \emph{uncorrected}
+values $d_\mathrm{raw}$ using 40 uniformly spaced bins and probability
+density normalisation (\texttt{density=True}).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Bootstrap Uncertainty Estimate}
+\label{sec:bootstrap}
+% ─────────────────────────────────────────────────────────────────────────────
+
+To estimate the sampling uncertainty of $\bar{d}$, a bootstrap procedure
+draws $R = 3300$ random samples of size $n_s = 100$ pixels (with replacement)
+from the set of all pore pixels. For each draw $r$:
+
+\begin{equation}
+  \bar{d}^{(r)} =
+  \frac{1}{n_s}\sum_{i=1}^{n_s} d_\mathrm{raw}^{(i,r)} \cdot \frac{c}{2}.
+  \label{eq:bootstrap}
+\end{equation}
+
+The resulting distribution $\{\bar{d}^{(r)}\}_{r=1}^{R}$ characterises the
+variability of the mean diameter estimate with respect to pixel-level sampling.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Individual Pore Segmentation via Watershed}
+\label{sec:watershed}
+% ─────────────────────────────────────────────────────────────────────────────
+
+To segment and count individual pores, a marker-controlled watershed
+algorithm is applied to the negated EDT surface~\cite{watershed_ref}.
+
+\paragraph{Adaptive marker detection.}
+The optimal footprint size $f^*$ for peak detection is determined
+automatically. A sweep over candidate footprint sizes
+
+\begin{equation}
+  F = \{3, 4, \ldots, 9\} \cup \{2^2+6,\, 3^2+6,\, \ldots,\, 9^2+6\},
+  \label{eq:sweep}
+\end{equation}
+
+\noindent records the number of detected local maxima $n(f)$ for each $f$. A
+\emph{knee-point} algorithm (KneeLocator~\cite{kneelocator}) identifies the
+elbow $f^*$ of the monotonically decreasing curve $n(f)$, balancing between
+over-segmentation (small $f$) and under-segmentation (large $f$).
+
+\paragraph{Watershed.}
+Seed markers are placed at the local maxima of $\mathrm{EDT}$ detected with
+footprint $f^* \times f^*$. The watershed flood-fill is then propagated on
+the surface $-\mathrm{EDT}$ (valleys become pore centres), constrained to
+the pore mask $B$:
+
+\begin{equation}
+  L_\mathrm{WS} = \mathrm{watershed}\!\left(-\mathrm{EDT},\;
+                  \text{markers},\; \text{mask}=B\right).
+  \label{eq:watershed}
+\end{equation}
+
+\paragraph{Per-pore diameter.}
+For each segmented pore region $\Omega_l = \{(x,y) : L_\mathrm{WS}(x,y)=l\}$,
+the characteristic diameter is the maximum inscribed-circle diameter within
+that region:
+
+\begin{equation}
+  d_l^{\max} = \frac{2}{s}\,\max_{(x,y)\in\Omega_l}\mathrm{EDT}(x,y).
+  \label{eq:pore_max}
+\end{equation}
+
+Note that $d_l^{\max}$ uses the scale factor $s$ but \emph{not} the
+correction factor $c$, as it characterises the geometry of the individually
+delineated pore rather than a pixel-level estimate from a 2D cross-section.
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Reference Implementation}
+\label{sec:code}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+The code listing below gives a self-contained, minimal Python implementation
+of the full pipeline described in \cref{sec:edt,sec:diameter,sec:watershed}.
+It reads a pre-segmented binary TIFF, computes the EDT, derives the diameter
+distribution, and runs watershed segmentation to label individual pores.
+Preprocessing, file I/O, plotting, and metadata parsing are omitted for
+clarity.
+
+\begin{lstlisting}[
+  caption={Minimal HyPoPy pore analysis pipeline. All parameters are
+           documented inline. Dependencies: NumPy, SciPy, scikit-image,
+           tifffile, kneed.},
+  label={lst:pipeline},
+  language=Python]
+import numpy as np
+from tifffile import imread
+from scipy.ndimage import distance_transform_edt, label as ndi_label
+from skimage.segmentation import watershed
+from skimage.feature import peak_local_max
+from kneed import KneeLocator
+
+# ── Parameters ────────────────────────────────────────────────────────────────
+TIFF_PATH       = "pore_mask.tif"   # pre-segmented binary TIFF (pores = 1)
+S               = 10.0              # pixels per micrometre (from TIFF metadata)
+C               = 6                 # correction factor for 2-D cross-section bias
+N_HIST_BINS     = 40                # histogram bins for the diameter distribution
+N_BOOTSTRAP     = 3300              # bootstrap repetitions
+N_SAMPLE        = 100               # pixels per bootstrap draw
+
+# ── 1. Load binary image ──────────────────────────────────────────────────────
+raw = imread(TIFF_PATH)             # shape (H, W), dtype uint8 or bool
+B   = (raw > 0).astype(np.uint8)   # ensure {0, 1} — pores = 1, matrix = 0
+
+# ── 2. Euclidean Distance Transform ──────────────────────────────────────────
+#   EDT(x,y) = distance from pore pixel (x,y) to nearest background pixel [px]
+#   We feed the mask directly; distance_transform_edt measures from zeros,
+#   so pore pixels (1) receive their distance to the nearest solid pixel (0).
+edt = distance_transform_edt(B)     # shape (H, W), float64, units: pixels
+
+# ── 3. Pixel-wise pore diameter ───────────────────────────────────────────────
+#   d_raw(x,y) = 2 * EDT(x,y) / s          [µm]  (raw, uncorrected)
+#   d(x,y)     = d_raw(x,y)  * (c / 2)     [µm]  (corrected for 2-D projection)
+#   Combined:  d(x,y) = c * EDT(x,y) / s
+d_raw = (edt.flatten() * 2.0) / S          # µm, all pixels
+d_raw = d_raw[d_raw > 0]                   # keep pore pixels only (EDT > 0)
+
+correction_scale = C / 2.0                 # = 3.0  for default C = 6
+d_corrected      = d_raw * correction_scale  # µm
+
+# Reported summary statistics (on corrected diameters)
+mean_d = np.mean(d_corrected)   # µm
+std_d  = np.std(d_corrected)    # µm
+min_d  = np.min(d_corrected)    # µm
+max_d  = np.max(d_corrected)    # µm
+
+# ── 4. Diameter histogram (uses raw, uncorrected diameters) ───────────────────
+hist, bin_edges = np.histogram(d_raw, bins=N_HIST_BINS, density=True)
+bin_centres     = (bin_edges[:-1] + bin_edges[1:]) / 2   # µm
+
+# ── 5. Bootstrap uncertainty of the mean diameter ─────────────────────────────
+bootstrap_means = np.empty(N_BOOTSTRAP)
+for r in range(N_BOOTSTRAP):
+    idx = np.random.randint(0, len(d_raw), N_SAMPLE)  # sample with replacement
+    bootstrap_means[r] = np.mean(d_raw[idx] * correction_scale)
+
+# 95 % confidence interval from bootstrap distribution
+ci_low, ci_high = np.percentile(bootstrap_means, [2.5, 97.5])
+
+# ── 6. Watershed segmentation of individual pores ─────────────────────────────
+pore_mask = B.astype(bool)
+
+#   6a. Adaptive footprint: sweep candidate sizes and find the knee point
+candidate_sizes = np.concatenate([np.arange(3, 10),
+                                  np.arange(2, 10) ** 2 + 6])
+n_peaks = []
+for f in candidate_sizes:
+    fp = np.ones((f, f), dtype=bool)
+    peaks = peak_local_max(edt, footprint=fp, labels=B)
+    n_peaks.append(len(peaks))
+
+knee = KneeLocator(candidate_sizes, n_peaks,
+                   curve="convex", direction="decreasing")
+f_opt = knee.elbow          # optimal footprint size (pixels)
+
+#   6b. Seed marker map at local EDT maxima
+fp_opt  = np.ones((f_opt, f_opt), dtype=bool)
+coords  = peak_local_max(edt, footprint=fp_opt, labels=B)
+seed_mask           = np.zeros(edt.shape, dtype=bool)
+seed_mask[tuple(coords.T)] = True
+markers, _          = ndi_label(seed_mask)   # integer-labelled seeds
+
+#   6c. Flood-fill on -EDT surface, constrained to pore mask
+labels_ws = watershed(-edt, markers, mask=pore_mask)
+# labels_ws[x,y] = l  means pixel (x,y) belongs to pore l  (0 = background)
+
+# ── 7. Per-pore maximum inscribed-circle diameter ─────────────────────────────
+#   d_l^max = 2 * max_{(x,y) in Omega_l}  EDT(x,y) / s     [µm]
+#   No correction factor C — this is a geometric property of the labelled region.
+n_pores = int(np.max(labels_ws))
+pore_max_diameters = np.empty(n_pores)          # µm
+for l in range(1, n_pores + 1):
+    pore_max_diameters[l - 1] = np.max(edt[labels_ws == l]) * 2.0 / S
+
+# ── Summary ───────────────────────────────────────────────────────────────────
+print(f"Number of pores (watershed): {n_pores}")
+print(f"Mean diameter  : {mean_d:.2f} ± {std_d:.2f}  µm  (pixel-level, corrected)")
+print(f"95 % CI (bootstrap): [{ci_low:.2f}, {ci_high:.2f}]  µm")
+print(f"Max pore diameter  : {np.max(pore_max_diameters):.2f}  µm  (per-pore)")
+print(f"Porosity           : {100 * np.sum(B) / B.size:.1f}  %")
+\end{lstlisting}
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Parameter Summary}
+\label{sec:params}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+\Cref{tab:params} collects all free parameters of the pore-size calculation
+together with their default values and physical meaning.
+
+\begin{table}[H]
+  \centering
+  \caption{Parameters of the HyPoPy pore size calculation.}
+  \label{tab:params}
+  \begin{tabular}{lllp{6.5cm}}
+    \toprule
+    \textbf{Symbol} & \textbf{Variable} & \textbf{Default} & \textbf{Meaning} \\
+    \midrule
+    $s$      & \texttt{S}           & from metadata        &
+      Spatial calibration: pixels per \si{\micro\metre}. \\
+    $c$      & \texttt{C}           & $6$                  &
+      Correction factor for 2-D cross-section geometry;
+      effective multiplier on $d_\mathrm{raw}$ is $c/2 = 3$. \\
+    --       & \texttt{N\_HIST\_BINS} & $40$              &
+      Number of bins for the uncorrected diameter histogram. \\
+    $R$      & \texttt{N\_BOOTSTRAP} & $3300$             &
+      Number of bootstrap resampling iterations. \\
+    $n_s$    & \texttt{N\_SAMPLE}   & $100$                &
+      Pixels drawn per bootstrap sample. \\
+    $f^*$    & \texttt{f\_opt}      & adaptive             &
+      Footprint size for local maximum detection; determined by
+      KneeLocator on the curve $n_\mathrm{peaks}(f)$. \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Note on the correction factor $c$.}
+For a random 2D cross-section through a population of spherical pores with
+radius $R$, the expected value of the observable chord radius is
+$\langle r_\mathrm{obs} \rangle = \pi R / 4 \approx 0.785\,R$, i.e.\ about
+$21\,\%$ smaller than the true radius. The factor $c/2 = 3$ used here
+corresponds to a stronger empirical correction calibrated for [MATERIAL TYPE].
+Users should validate $c$ against an independent reference (e.g.\ \mu-CT or
+MIP) for their specific system.
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\bibliographystyle{elsarticle-num}
+\begin{thebibliography}{9}
+
+\bibitem{hypopy}
+AUTHOR ONE et al.
+\newblock HyPoPy: An Open-Source Python Tool for Quantitative 2D Pore Analysis.
+\newblock \textit{SoftwareX}, XX:XXXXX, 2026.
+
+\bibitem{watershed_ref}
+Beucher S, Lantuéjoul C.
+\newblock Use of watersheds in contour detection.
+\newblock In \textit{Proc.\ Int.\ Workshop Image Processing}, 1979.
+
+\bibitem{kneelocator}
+Satopaa V et al.
+\newblock Finding a ``kneedle'' in a haystack.
+\newblock In \textit{Proc.\ 31st ICDCSW}, pp.\ 166--171. IEEE, 2011.
+
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,550 @@
+\documentclass[12pt, a4paper]{article}
+
+%% ── Packages ──────────────────────────────────────────────────────────────────
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{siunitx}          % \si, \SI, \num
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{geometry}
+\usepackage{lineno}           % line numbers for review
+\usepackage{authblk}
+\usepackage{listings}         % code snippets
+\usepackage{xcolor}
+\usepackage{microtype}
+
+\geometry{left=3cm, right=3cm, top=3cm, bottom=3cm}
+\linenumbers                  % remove for final submission
+
+%% ── Listing style (Python) ────────────────────────────────────────────────────
+\definecolor{codegray}{rgb}{0.95,0.95,0.95}
+\definecolor{codeblue}{rgb}{0.0,0.3,1.0}
+\lstset{
+  backgroundcolor=\color{codegray},
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{codeblue}\bfseries,
+  commentstyle=\color{gray}\itshape,
+  stringstyle=\color{orange!80!black},
+  breaklines=true,
+  frame=single,
+  language=Python,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  captionpos=b,
+}
+
+%% ── Metadata ──────────────────────────────────────────────────────────────────
+\title{\textbf{HyPoPy}: An Open-Source Python Tool for Quantitative 2D Pore Analysis
+       in Segmented Microscopy Images}
+
+\author[1]{AUTHOR ONE}
+\author[1,2]{AUTHOR TWO}
+\author[1]{AUTHOR THREE\thanks{Corresponding author: \texttt{email@institution.de}}}
+
+\affil[1]{Institute of Materials Science, University XYZ, City, Country}
+\affil[2]{Department of Chemical Engineering, University ABC, City, Country}
+
+\date{\today}
+
+%% ── Document ──────────────────────────────────────────────────────────────────
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We present \textbf{HyPoPy} (Hydrogel Pore Python), an open-source Python software
+package for the automated, quantitative characterisation of two-dimensional pore
+structures in segmented microscopy images. HyPoPy extracts key geometric metrics ---
+including mean pore diameter, pore-size distribution, maximum pore diameter, and
+areal porosity --- from binary or grayscale TIFF images obtained by scanning electron
+microscopy (SEM), optical microscopy, or equivalent techniques. The pipeline combines
+Euclidean distance transforms, watershed segmentation, and bootstrap resampling to
+deliver statistically robust measurements with uncertainty estimates. A graphical user
+interface (GUI) built with \textit{Tkinter} and a batch-processing mode make the tool
+accessible to non-programming users while remaining fully scriptable. HyPoPy is
+released under the MIT licence and is available at
+\url{https://github.com/YOURNAME/HyPoPy}.
+\end{abstract}
+
+\textbf{Keywords:} pore analysis; image analysis; Python; microscopy; porosity;
+watershed segmentation; distance transform
+
+\vspace{1em}
+\noindent\textbf{Code availability:}
+\url{https://github.com/YOURNAME/HyPoPy} \\
+\textbf{Language:} Python 3.9+ \\
+\textbf{Licence:} MIT
+
+\newpage
+\tableofcontents
+\newpage
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Introduction}
+\label{sec:intro}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+Porous materials play a central role in a wide range of applications including
+membrane filtration~\cite{ref1}, tissue engineering~\cite{ref2}, and energy
+storage~\cite{ref3}. Quantitative characterisation of pore geometry --- diameter,
+distribution, and areal porosity --- is essential for understanding structure--property
+relationships and for guiding material development. While established three-dimensional
+methods such as mercury intrusion porosimetry (MIP) and $\mu$-CT provide
+volumetric information, two-dimensional image analysis of cross-sectional or surface
+micrographs remains a practical, cost-effective, and widely used approach.
+
+Existing software tools for pore analysis are often limited to specific image formats,
+require manual parameter tuning, or lack automated scale extraction from microscope
+metadata~\cite{ref4,ref5}. Here we present \textbf{HyPoPy}, a Python package that
+addresses these limitations by providing:
+\begin{itemize}
+  \item Automatic scale extraction from TIFF metadata (including OME-TIFF, FEI-SEM,
+        and ImageJ conventions);
+  \item A complete analysis pipeline from raw or pre-segmented images to
+        publication-quality figures and numerical results;
+  \item Uncertainty quantification via threshold sweep analysis and bootstrap
+        resampling;
+  \item A graphical user interface (GUI) for routine use, and a scriptable API for
+        batch processing.
+\end{itemize}
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Software Description}
+\label{sec:software}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+\subsection{Architecture Overview}
+
+HyPoPy is structured around two modules:
+\begin{itemize}
+  \item \texttt{Analysis\_neu.py} --- the analysis engine containing all image
+        processing, statistical, and visualisation routines;
+  \item \texttt{UI2.py} --- the \textit{Tkinter}-based graphical front-end.
+\end{itemize}
+
+\noindent The software accepts TIFF images, extracts physical length scales from
+embedded metadata, and returns a dictionary of pore metrics alongside a set of
+publication-ready figures. \Cref{fig:workflow} shows a schematic of the overall
+workflow.
+
+\begin{figure}[H]
+  \centering
+  % Replace with actual figure:
+  \fbox{\rule{0pt}{5cm}\hspace{12cm}}
+  \caption{Schematic workflow of HyPoPy. Input images (binary or grayscale TIFF) are
+           passed through scale extraction, morphological cleaning, distance transform,
+           and watershed segmentation to yield pore metrics and visualisations.}
+  \label{fig:workflow}
+\end{figure}
+
+\subsection{Analysis Modes}
+\label{sec:modes}
+
+HyPoPy supports three analysis modes selectable from the GUI or via the \texttt{analyze()}
+function:
+
+\begin{enumerate}
+  \item \textbf{Single file -- pre-segmented (thresholded):} A binary TIFF image
+        (pores encoded as white or black pixels) is analysed directly without user
+        thresholding.
+  \item \textbf{Single file -- raw (unthresholded):} A grayscale image is provided;
+        the user specifies a threshold range and HyPoPy performs a threshold sweep
+        across that range, quantifying sensitivity.
+  \item \textbf{Batch (folder):} All TIFF files in a directory are analysed
+        sequentially in thresholded mode and results are aggregated into a summary
+        table.
+\end{enumerate}
+
+\subsection{Scale Extraction}
+\label{sec:scale}
+
+Physical calibration is critical for converting pixel measurements into real-world
+dimensions. HyPoPy implements an automated parser (\texttt{extract\_scale\_info()})
+that reads the following metadata sources in order of priority:
+
+\begin{enumerate}
+  \item \textbf{OME-TIFF} --- \texttt{PhysicalSizeX/Y} attributes from the
+        embedded OME-XML header;
+  \item \textbf{FEI-SEM tag} (TIFF tag 34682) --- \texttt{PixelWidth} or
+        \texttt{HorFieldsize/PixelWidth} fields from the proprietary FEI
+        metadata block;
+  \item \textbf{Standard TIFF tags} --- \texttt{XResolution}/\texttt{YResolution}
+        in combination with \texttt{ResolutionUnit};
+  \item \textbf{ImageJ metadata} --- \texttt{spacing} and \texttt{unit} fields in
+        the \texttt{ImageDescription} tag.
+\end{enumerate}
+
+If none of the above yields a valid scale, the user is prompted to enter a value
+manually, and analysis proceeds in pixel units.
+
+\subsection{Core Analysis Pipeline}
+\label{sec:pipeline}
+
+The main computational steps, implemented in \texttt{\_compute\_pore\_stats()},
+are as follows and are schematically illustrated in \Cref{fig:pipeline}:
+
+\paragraph{Step 1 -- Binary mask preparation.}
+The input image is converted to a binary mask in which pores are represented by
+foreground pixels. Morphological \emph{closing} fills small holes within pores, while
+morphological \emph{opening} removes isolated noise pixels smaller than a minimum
+object size (default: $2$~pixels).
+
+\paragraph{Step 2 -- Euclidean distance transform.}
+The Euclidean distance transform (EDT) is computed on the cleaned binary mask using
+\texttt{scipy.ndimage.distance\_transform\_edt}~\cite{scipy}. The EDT assigns to
+each foreground pixel the distance (in pixels) to the nearest background pixel,
+effectively providing the local pore radius at every point.
+
+\paragraph{Step 3 -- Pore diameter histogram.}
+EDT values are converted to pore diameters (multiplied by~2) and scaled from pixels
+to micrometres using the calibration factor from \cref{sec:scale}. A correction
+factor $c$ (default: $c = 6$) accounts for the systematic underestimation of pore
+diameters arising from the 2D projection of 3D pore networks. The effective diameter
+of a pixel at position $(x,y)$ is therefore
+
+\begin{equation}
+  d(x,y) = \frac{2 \cdot \mathrm{EDT}(x,y) \cdot c}{s},
+  \label{eq:diameter}
+\end{equation}
+
+\noindent where $s$ is the scale in pixels per micrometre.
+
+\paragraph{Step 4 -- Pore centre detection and watershed segmentation.}
+Local maxima of the EDT --- corresponding to pore centres --- are detected using
+\texttt{skimage.feature.peak\_local\_max}~\cite{scikit-image}. A \emph{knee-point}
+algorithm (KneeLocator~\cite{kneelocator}) determines an adaptive minimum peak
+distance, suppressing spurious maxima in densely packed pore networks. Individual
+pores are then delineated by marker-controlled watershed segmentation applied to the
+negated EDT (\Cref{fig:watershed}).
+
+\paragraph{Step 5 -- Statistical summary.}
+For each segmented pore, the maximum EDT value within the labelled region is recorded
+as the pore-specific radius. The mean and standard deviation of pore diameters are
+computed across all detected pores. Bootstrap resampling ($n = 3300$ iterations)
+yields 95\,\% confidence intervals on the mean diameter.
+
+\paragraph{Step 6 -- Porosity.}
+Areal porosity $\phi$ is defined as the fraction of foreground pixels:
+
+\begin{equation}
+  \phi = \frac{N_\mathrm{pore}}{N_\mathrm{total}} \times 100\,\%,
+  \label{eq:porosity}
+\end{equation}
+
+\noindent where $N_\mathrm{pore}$ is the number of pore pixels and
+$N_\mathrm{total}$ is the total number of pixels in the image.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.45\textwidth}
+    \fbox{\rule{0pt}{4cm}\hspace{5.5cm}}
+    \caption{Original binary image}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.45\textwidth}
+    \fbox{\rule{0pt}{4cm}\hspace{5.5cm}}
+    \caption{EDT with detected pore centres}
+  \end{subfigure}
+  \vspace{0.5em}
+  \begin{subfigure}[b]{0.45\textwidth}
+    \fbox{\rule{0pt}{4cm}\hspace{5.5cm}}
+    \caption{Watershed-segmented pores (colour-coded)}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.45\textwidth}
+    \fbox{\rule{0pt}{4cm}\hspace{5.5cm}}
+    \caption{Pore diameter histogram}
+  \end{subfigure}
+  \caption{Example outputs of the HyPoPy analysis pipeline. (a) Input binary image
+           after morphological cleaning. (b) Euclidean distance transform with
+           detected pore centres (crosses). (c) Watershed segmentation with individual
+           pores colour-coded by diameter. (d) Resulting pore-diameter distribution.}
+  \label{fig:pipeline}
+\end{figure}
+
+\subsection{Uncertainty Quantification (Threshold Sweep)}
+\label{sec:uncertainty}
+
+For raw grayscale images, HyPoPy quantifies the sensitivity of the measured pore
+diameter to the chosen threshold value. Given a user-defined threshold range
+$[t_\mathrm{low},\, t_\mathrm{high}]$, the software evaluates:
+\begin{itemize}
+  \item a \emph{loose} threshold at the lower bound $t_\mathrm{low}$ (captures
+        more pore area, typically overestimates diameters);
+  \item a \emph{mid} threshold at the midpoint
+        $t_\mathrm{mid} = (t_\mathrm{low}+t_\mathrm{high})/2$;
+  \item a \emph{restrictive} threshold at the upper bound $t_\mathrm{high}$
+        (captures less pore area, typically underestimates diameters).
+\end{itemize}
+
+The threshold-induced uncertainty on the mean diameter is estimated as:
+
+\begin{equation}
+  \sigma_\mathrm{thresh} =
+  \sqrt{\frac{(\bar{d}_\mathrm{loose} - \bar{d}_\mathrm{mid})^2 +
+              (\bar{d}_\mathrm{strict} - \bar{d}_\mathrm{mid})^2}{2}},
+  \label{eq:sigma_thresh}
+\end{equation}
+
+\noindent and visualised alongside the mid-threshold result in a threshold sweep plot
+(\Cref{fig:threshsweep}).
+
+\begin{figure}[H]
+  \centering
+  \fbox{\rule{0pt}{5cm}\hspace{12cm}}
+  \caption{Example threshold sweep plot showing mean pore diameter as a function of
+           applied threshold. The shaded band indicates $\pm\sigma_\mathrm{thresh}$
+           as defined in \cref{eq:sigma_thresh}.}
+  \label{fig:threshsweep}
+\end{figure}
+
+\subsection{Output Files}
+
+For each analysed image, HyPoPy writes the following output files to a dedicated
+results directory:
+
+\begin{table}[H]
+  \centering
+  \caption{Output files generated by HyPoPy for a single analysed image.}
+  \label{tab:outputs}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{File} & \textbf{Content} \\
+    \midrule
+    \texttt{Watershed Pore segmented.pdf/.png} & Colour-coded pore segmentation map \\
+    \texttt{Histogram.pdf/.png}                & Pore diameter distribution \\
+    \texttt{Sampling distribution.pdf/.png}    & Bootstrap confidence interval \\
+    \texttt{Histogram of Pores Max Diameter.pdf/.png} & Per-pore maximum diameter \\
+    \texttt{Threshold Sweep.pdf/.png}          & Threshold sensitivity (unthresholded mode) \\
+    \texttt{Results.txt}                       & Numerical summary (plain text) \\
+    \texttt{*.csv}                             & Histogram bin data \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\noindent Vector (PDF) and raster (PNG, \SI{600}{dpi}) formats are exported
+simultaneously to facilitate both publication and digital archiving.
+
+\subsection{Graphical User Interface}
+
+The \textit{Tkinter}-based GUI (\Cref{fig:gui}) provides three workflow buttons
+corresponding to the analysis modes described in \cref{sec:modes}. An interactive
+threshold-selection dialog displays three live preview images (loose, current, and
+strict threshold) to assist the user in choosing an appropriate segmentation
+parameter. A log panel reports progress messages and a results table summarises the
+extracted metrics.
+
+\begin{figure}[H]
+  \centering
+  \fbox{\rule{0pt}{6cm}\hspace{12cm}}
+  \caption{Screenshot of the HyPoPy graphical user interface showing the main
+           analysis panel (left) and the interactive threshold selection dialog
+           (right).}
+  \label{fig:gui}
+\end{figure}
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Dependencies and Installation}
+\label{sec:install}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+HyPoPy requires Python~3.9 or later and the packages listed in \Cref{tab:deps}.
+Installation via \texttt{pip} is recommended:
+
+\begin{lstlisting}[language=bash, caption={Installation via pip}]
+git clone https://github.com/YOURNAME/HyPoPy.git
+cd HyPoPy
+pip install -r requirements.txt
+python UI2.py          # launch GUI
+\end{lstlisting}
+
+\begin{table}[H]
+  \centering
+  \caption{Core Python dependencies of HyPoPy.}
+  \label{tab:deps}
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{Package} & \textbf{Version tested} & \textbf{Purpose} \\
+    \midrule
+    NumPy            & $\geq$1.23  & Array operations \\
+    SciPy            & $\geq$1.10  & Distance transform, statistics \\
+    scikit-image     & $\geq$0.20  & Morphology, watershed, peak detection \\
+    Matplotlib       & $\geq$3.7   & Visualisation \\
+    tifffile         & $\geq$2023  & TIFF reading and metadata parsing \\
+    kneed            & $\geq$0.8   & Knee-point detection \\
+    Pillow           & $\geq$9.0   & Image I/O \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Illustrative Example}
+\label{sec:example}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+To demonstrate HyPoPy, we analysed a set of $N = XX$ SEM cross-sectional images of
+[MATERIAL NAME] membranes. Images were acquired at $\times$[MAGNIFICATION] magnification
+using a [INSTRUMENT NAME] instrument at [INSTITUTION]. Pre-segmented binary TIFF
+files were supplied as input. \Cref{tab:results} summarises the extracted pore metrics.
+
+\begin{table}[H]
+  \centering
+  \caption{Example pore metrics extracted by HyPoPy from [MATERIAL] membrane images
+           ($n = XX$ images).}
+  \label{tab:results}
+  \sisetup{separate-uncertainty=true}
+  \begin{tabular}{lS[table-format=2.1(2)]S[table-format=2.1]S[table-format=3.0]S[table-format=2.1]}
+    \toprule
+    \textbf{Sample} &
+    {\textbf{Mean diameter} / \si{\micro\metre}} &
+    {\textbf{Max diameter} / \si{\micro\metre}} &
+    {\textbf{Pore count}} &
+    {\textbf{Porosity} / \%} \\
+    \midrule
+    Sample A & 5.3(4)  & 12.1 & 234 & 38.2 \\
+    Sample B & 3.8(3)  &  9.6 & 310 & 31.7 \\
+    Sample C & 7.1(6)  & 15.4 & 187 & 44.5 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\Cref{fig:results} shows representative segmentation and diameter distribution results
+for Sample~A.
+
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}[b]{0.48\textwidth}
+    \fbox{\rule{0pt}{5cm}\hspace{6cm}}
+    \caption{Watershed segmentation}
+  \end{subfigure}
+  \hfill
+  \begin{subfigure}[b]{0.48\textwidth}
+    \fbox{\rule{0pt}{5cm}\hspace{6cm}}
+    \caption{Pore diameter histogram}
+  \end{subfigure}
+  \caption{Representative HyPoPy output for Sample~A. (a) Watershed-segmented pore
+           map; individual pores are colour-coded by equivalent diameter. (b) Pore
+           diameter distribution; dashed line indicates the mean diameter
+           ($\bar{d} = \SI{5.3(4)}{\micro\metre}$).}
+  \label{fig:results}
+\end{figure}
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Discussion}
+\label{sec:discussion}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+HyPoPy provides a straightforward yet rigorous workflow for 2D pore characterisation.
+Several implementation choices warrant discussion:
+
+\paragraph{Distance-transform-based diameter.}
+The EDT-based diameter is equivalent to the \emph{maximum inscribed sphere} diameter
+projected onto 2D, which is closely related to the \emph{pore-throat} diameter
+measured by MIP. For highly anisotropic pores the EDT diameter may differ from the
+area-equivalent Feret diameter; users should select the metric appropriate for their
+application.
+
+\paragraph{Correction factor.}
+The default correction factor $c = 6$ in \cref{eq:diameter} was calibrated for
+[MATERIAL TYPE] with [GEOMETRY]. Users working with materials of different pore
+morphology should validate or re-calibrate this value against a reference method
+(e.g., BET, MIP, or $\mu$-CT).
+
+\paragraph{Threshold sensitivity.}
+The threshold sweep mode (\cref{sec:uncertainty}) provides a quantitative measure of
+segmentation-induced uncertainty, which is often neglected in image-based pore
+analysis. We recommend reporting $\sigma_\mathrm{thresh}$ alongside the bootstrap
+confidence interval to give a complete picture of measurement uncertainty.
+
+\paragraph{Limitations.}
+HyPoPy is designed for 2D images; volumetric analysis requires additional tools.
+The current implementation assumes isotropic pixel spacing. Performance scales
+linearly with image area; very large images ($> 10^8$ pixels) may require tiling.
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section{Conclusion}
+\label{sec:conclusion}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+HyPoPy provides a complete, open-source pipeline for the automated quantitative
+analysis of 2D pore structures in microscopy images. Its combination of automatic
+scale extraction, watershed-based segmentation, bootstrap uncertainty estimation,
+and a user-friendly GUI makes it suitable for both routine characterisation and
+systematic materials studies. The tool is freely available under the MIT licence.
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section*{Acknowledgements}
+%% ══════════════════════════════════════════════════════════════════════════════
+
+The authors thank [NAME] for providing sample images and [NAME] for fruitful
+discussions. Funding was provided by [FUNDING AGENCY], grant no.\ [NUMBER].
+
+%% ══════════════════════════════════════════════════════════════════════════════
+\section*{Author Contributions (CRediT)}
+%% ══════════════════════════════════════════════════════════════════════════────
+
+\noindent
+\textbf{AUTHOR ONE:} Conceptualisation, Software, Writing -- original draft. \\
+\textbf{AUTHOR TWO:} Validation, Formal analysis, Writing -- review \& editing. \\
+\textbf{AUTHOR THREE:} Supervision, Funding acquisition, Writing -- review \& editing.
+
+%% ══════════════════════════════════════════════════════════════════════════════
+%% References
+%% ══════════════════════════════════════════════════════════════════════════════
+\bibliographystyle{elsarticle-num}
+% \bibliography{references}  % uncomment and point to your .bib file
+
+% ── Dummy reference list (replace with \bibliography{} above) ─────────────────
+\begin{thebibliography}{99}
+
+\bibitem{ref1}
+Author A, Author B.
+\newblock Title of membrane filtration paper.
+\newblock \textit{Journal of Membrane Science}, 500:1--15, 2020.
+
+\bibitem{ref2}
+Author C et al.
+\newblock Pore architecture in tissue engineering scaffolds.
+\newblock \textit{Biomaterials}, 300:120123, 2021.
+
+\bibitem{ref3}
+Author D, Author E.
+\newblock Electrode porosity and energy storage.
+\newblock \textit{Nature Energy}, 7:45--55, 2022.
+
+\bibitem{ref4}
+Author F.
+\newblock ImageJ: a standard tool for image analysis.
+\newblock \textit{Nature Methods}, 9:671--675, 2012.
+
+\bibitem{ref5}
+Author G et al.
+\newblock Fiji -- an open-source platform for biological image analysis.
+\newblock \textit{Nature Methods}, 9:676--682, 2012.
+
+\bibitem{scipy}
+Virtanen P et al.
+\newblock SciPy 1.0: fundamental algorithms for scientific computing in Python.
+\newblock \textit{Nature Methods}, 17:261--272, 2020.
+
+\bibitem{scikit-image}
+van der Walt S et al.
+\newblock scikit-image: image processing in Python.
+\newblock \textit{PeerJ}, 2:e453, 2014.
+
+\bibitem{kneelocator}
+Satopaa V et al.
+\newblock Finding a ``kneedle'' in a haystack: detecting knee points in system
+behavior.
+\newblock In \textit{Proc.\ 31st ICDCSW}, pages 166--171. IEEE, 2011.
+
+\end{thebibliography}
+
+\end{document}
