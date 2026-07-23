@@ -7,6 +7,7 @@ Created on Wed Mar 27 19:34:10 2024
 
 
 import os
+import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib as mpl
@@ -360,8 +361,19 @@ def _compute_pore_stats(img, opened_image, dx_res, correction_factor=6):
     for i in coords_num:
         coords = peak_local_max(dist_array, footprint=np.ones((i, i)), labels=img)
         coord_len.append(len(coords))
-    knee_locator = KneeLocator(coords_num, coord_len, curve='convex', direction='decreasing')
+    with warnings.catch_warnings():
+        # kneed's internal normalization divides by (max(coord_len) - min(coord_len));
+        # when that curve is flat (see the `cluster_point is None` fallback below) it's
+        # a harmless 0/0 -> nan, not a real problem, so don't let it print on every call.
+        warnings.filterwarnings("ignore", category=RuntimeWarning, module="kneed")
+        knee_locator = KneeLocator(coords_num, coord_len, curve='convex', direction='decreasing')
     cluster_point = knee_locator.elbow
+    if cluster_point is None:
+        # Flat peak-count-vs-footprint curve (e.g. idealized/synthetic shapes
+        # with no multi-scale pore texture): no elbow exists, fall back to the
+        # largest candidate footprint (most conservative merging) instead of
+        # crashing.
+        cluster_point = int(coords_num[-1])
     coords = peak_local_max(dist_array, footprint=np.ones((cluster_point, cluster_point)), labels=img)
     mask = np.zeros(dist_array.shape, dtype=bool)
     mask[tuple(coords.T)] = True
