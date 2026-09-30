@@ -210,6 +210,24 @@ class AnalysisApp:
         self.unthreshold_btn.pack(side=tk.LEFT, padx=5)
         self.buttons.append(self.unthreshold_btn)
 
+        self.publication_btn = tk.Button(action_frame, text="Publication analysis", command=self.open_publication)
+        self.publication_btn.pack(side=tk.LEFT, padx=5)
+        self.buttons.append(self.publication_btn)
+
+    def open_publication(self):
+        from hypopy_publication.gui import PublicationWindow
+        if getattr(self, "publication_window", None) is not None and self.publication_window.winfo_exists():
+            self.publication_window.lift()
+            return
+        paths = [self.file_path.get()] if self.file_path.get() else []
+        if not paths and self.folder_path.get():
+            paths = [os.path.join(self.folder_path.get(), name)
+                     for name in sorted(os.listdir(self.folder_path.get()))
+                     if name.lower().endswith((".tif", ".tiff", ".png"))]
+        self.publication_window = PublicationWindow(
+            self.master, paths,
+            busy_callback=lambda busy: self.set_buttons_state(tk.DISABLED if busy else tk.NORMAL))
+
     def choose_file(self):
         file_selected = filedialog.askopenfilename()
         self.file_path.set(file_selected)
@@ -223,6 +241,9 @@ class AnalysisApp:
             self.display_message(f"Selected folder: {folder_selected}")
 
     def on_close(self, *args, **kwargs):
+        if getattr(self, "publication_window", None) is not None and self.publication_window.winfo_exists() and self.publication_window.busy:
+            self.publication_window.status.set("Please let publication export finish before closing HyPoPy.")
+            return
         plt.close('all')
         self.master.destroy()
 

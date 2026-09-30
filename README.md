@@ -1,6 +1,11 @@
 # HyPoPy
 A simple yet useful tool to collect 2D geometric information out of segmented images via python.
 
+Publication analysis is available through **Publication analysis** in `UI2.py`,
+or `python publication_analysis.py --manifest publication/example_manifest.json --output HyPoPy_Results`.
+See [the publication workflow, scientific definitions, and reproducibility guide](publication/PUBLICATION_WORKFLOW.md).
+The example threshold is provisional and must be checked against the segmentation overlay.
+
 """Git"""
 #Checkout and Update main:
 git checkout main

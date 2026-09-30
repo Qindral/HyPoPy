@@ -1,0 +1,13 @@
+{
+  "method": "Lyo versus CPT; common nominal composition 20mg_50nm; curated, manually reviewed TIFF fields",
+  "source_root": "H:/Daten Promotion Sicherung/SEM",
+  "images": [
+    {"path": "H:/Daten Promotion Sicherung/SEM/Lyophilisation/20mg_50nm_bulk_10kx_002.tif", "condition": "Lyo bulk (20mg_50nm)", "sample": null, "review_id": "I058"},
+    {"path": "H:/Daten Promotion Sicherung/SEM/Lyophilisation/20mg_50nm_bulk_10kx_006.tif", "condition": "Lyo bulk (20mg_50nm)", "sample": null, "review_id": "I059"},
+    {"path": "H:/Daten Promotion Sicherung/SEM/Lyophilisation/20mg_50nm_bulk_10kx_010.tif", "condition": "Lyo bulk (20mg_50nm)", "sample": null, "review_id": "I060"},
+    {"path": "H:/Daten Promotion Sicherung/SEM/Lyophilisation/20mg_50nm_inj_10kx_003.tif", "condition": "Lyo inj (20mg_50nm)", "sample": null, "review_id": "I074"},
+    {"path": "H:/Daten Promotion Sicherung/SEM/Lyophilisation/20mg_50nm_inj_10kx_004.tif", "condition": "Lyo inj (20mg_50nm)", "sample": null, "review_id": "I075"},
+    {"path": "H:/Daten Promotion Sicherung/SEM/CPT/2026_02-02/20mg_50nm_20kx_017.tif", "condition": "CPT (20mg_50nm)", "sample": null, "review_id": "I020"},
+    {"path": "H:/Daten Promotion Sicherung/SEM/CPT/2026_02-02/20mg_50nm_20kx_018.tif", "condition": "CPT (20mg_50nm)", "sample": null, "review_id": "I021"}
+  ]
+}

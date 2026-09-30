@@ -1,0 +1,15 @@
+{
+  "identity": "Condition > Sample > Image_ID > Pore_ID. Image_ID is a path hash; SHA256 content hash is in settings.",
+  "N_pores": "Retained watershed pores; excluded objects remain in raw CSV with retained=False.",
+  "n_images": "SEM images, not necessarily independent when obtained from the same sample.",
+  "n_samples": "Distinct provided sample IDs within condition; unknown is blank, partial IDs explicitly counted.",
+  "size": "area_px2/um2; equivalent_diameter_px/nm = 2 sqrt(area/pi); median is primary descriptor.",
+  "max_inscribed_diameter": "Twice maximum EDT within each individual watershed region; 2D disk, background pixel-centre convention.",
+  "mask_max_edt_diameter_nm": "Twice maximum whole-pore-mask EDT within label, matching legacy watershed diameter definition.",
+  "legacy_6mean_edt": "Six times mean mask EDT; geometry dependent, not a count-weighted pore diameter or a 3D estimate.",
+  "circularity": "4*pi*area/perimeter^2; raster values may exceed 1 and are flagged, not clipped.",
+  "aspect_ratio": "Feret_max/Feret_min from the marching-squares convex hull; minimum width over hull edge normals.",
+  "summary_columns": "<stat>_<measurement> within image; <stat>_image_<metric> across images; <stat>_sample_mean_image_<metric> across known sample means.",
+  "NaN": "Blank CSV cells mean undefined or unavailable, never zero. Metric n reports finite contributors.",
+  "calibration": "Explicit \u00b5m/px X and Y, FEI/OME/ImageJ metadata; generic display DPI rejected."
+}

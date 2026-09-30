@@ -35,8 +35,15 @@ Pixelization rule (chosen once, up front, via PIXELIZATION_MODE):
 
 Two parameters are swept on a NxN grid:
   - d  : 100 -> 10 um in N steps.
-  - pw : pixel width, um/px, 12 -> 0.01 in N steps. Analysis_neu.py's
-         `dx_res` is pixels-per-micron, so dx_res = 1/pw.
+  - pw : pixel width, um/px. NOT a linear/dynamic sweep -- it starts from one
+         fixed coarse pixelation (PW_START, e.g. 2 um/px) and is divided by
+         successive integers (pw/1, pw/2, pw/3, pw/4, ...), see
+         build_pixelwidths(). This keeps every finer raster an exact integer
+         subdivision of the same coarse pixel grid, rather than an
+         independently chosen resolution; the underlying continuous geometry
+         (the "grobe Form", i.e. shape_geometry()/mask_fn) is never touched
+         by this -- only the sampling resolution changes.
+         Analysis_neu.py's `dx_res` is pixels-per-micron, so dx_res = 1/pw.
 
 At the fine end of the pixel-width range, a fixed field of view would need
 an impractically large array (e.g. 200x100 um at 0.01 um/px is 20000x10000
@@ -53,35 +60,42 @@ numbers always match the image that was actually generated.
 import os
 import sys
 import numpy as np
-import matplotlib
 from tqdm import tqdm
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 
-# Analysis_neu.py lives in the parent HyPoPy folder, one level up from this
-# script (Test_files/); add it to sys.path so this runs regardless of the
-# current working directory (IDE "run" button, terminal, double-click, ...).
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import Analysis_neu as an
+# hypopy_pore_analysis.py (sibling module in Test_files/) is the single
+# canonical entry point into Analysis_neu.py's real pipeline -- see its
+# module docstring. Add this script's own dir to sys.path so the sibling
+# import works regardless of the current working directory.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hypopy_pore_analysis as hpa
 
 # ---------------------------------------------------------------------------
 # Parameters
 # ---------------------------------------------------------------------------
 A = 100.0        # square side length (um)
-B = 50.0        # circle diameter (um)
-N = 50          # steps for both swept parameters
+B = 100.0        # circle diameter (um)
+N = 22         # steps for both swept parameters
 
 D_START, D_END = (A+B)/2, (A-B)/2      # center-to-center distance (um)
-PW_START, PW_END = 12, 0.5     # pixel width, i.e. microns per pixel (um/px)
+PW_START = 42.0     # coarsest pixel width, i.e. microns per pixel (um/px);
+                    # every subsequent step divides this by the next integer (see build_pixelwidths())
 
 # Pixelization rule, chosen up front: "inside" (default), "center", "area", "outside"
 PIXELIZATION_MODE = "area"#"inside"
 SUPERSAMPLE = 8       # sub-samples per pixel per axis, for boundary pixels only
 MAX_PIXELS = 4_000_000  # hard cap on total pixels per raster (safety net, see module docstring)
-PAD_PIXELS = 2  # background padding on every side, in PIXELS -- see rasterize() docstring:
-                # a shape edge with no real background pixel touching it breaks
+PAD_PIXELS = 2  # background padding on every side, in pixels AT THE COARSEST
+                # pixel width (PW_START) -- see rasterize() docstring: a shape
+                # edge with no real background pixel touching it breaks
                 # distance_transform_edt; even 1px fixes it, this adds a small safety margin
+PAD_UM = PAD_PIXELS * PW_START  # the above pixel count converted to a FIXED physical
+                # margin (um), used at every pixel width in the sweep. This keeps the
+                # field of view (and hence the shape's outline/position in an imshow
+                # plot) IDENTICAL across the whole sweep -- padding in raw pixel count
+                # would shrink to ~0 um at fine pixel widths, making the field of view
+                # (and therefore the apparent outline) drift frame to frame.
 
 CLIP_DISTANCE = A/2  # um; fixed distance used for the pixel-size clip
 CLIP_FPS = 3
@@ -262,6 +276,27 @@ COMPUTE_ANALYTIC = True  # set False to skip the analytical matrix/heatmap entir
 # ---------------------------------------------------------------------------
 # Pixelization: regenerate the image at the resolution implied by pixel width
 # ---------------------------------------------------------------------------
+def build_pixelwidths(start=PW_START, n=N):
+    """Pixel-width sequence for the sweep: NOT a dynamic/linear range -- the
+    one fixed coarse pixel width `start` is divided by successive integers
+    (start/1, start/2, start/3, ..., start/n). Every finer raster is
+    therefore an exact integer subdivision of the same coarse grid (each
+    original coarse pixel splits into a k x k block of sub-pixels); the
+    underlying continuous geometry is untouched by this, only the sampling
+    resolution changes."""
+    return start / np.arange(1, n + 1)
+
+
+def pad_pixels_for(pixelwidth, pad_um=PAD_UM):
+    """How many pixels of border, AT THIS pixelwidth, are needed to cover the
+    fixed physical margin `pad_um` (at least 1, so distance_transform_edt
+    always has real background touching every shape edge -- see rasterize()
+    docstring). Finer pixel widths get more pad pixels, not fewer, so the
+    physical margin -- and hence the field of view / outline position in an
+    imshow plot -- stays the same across the whole sweep."""
+    return max(1, int(round(pad_um / pixelwidth)))
+
+
 def effective_pixel_width(geom, pixelwidth, max_pixels=MAX_PIXELS):
     """The pixel width actually used to rasterize: equal to the requested
     one, unless that would exceed max_pixels total pixels, in which case the
@@ -293,20 +328,27 @@ def rasterize(geom, pixelwidth, mode=PIXELIZATION_MODE, supersample=SUPERSAMPLE)
     rectangle to the circle's center (clamping the center's coordinates into
     the cell's bounds) rather than the cell's corners.
 
-    The returned image is padded with PAD_PIXELS of background on every
-    side. Without this, the square/circle's outer edges sit exactly on the
-    array boundary (the whole point of the tight bounding box), and
-    Analysis_neu's distance_transform_edt has no notion that "off the edge
-    of the array" means background -- it only measures distance to actual
-    zero-valued pixels *within* the array. A shape edge with no real
-    background pixel next to it gets its distance "leak through" to
-    whatever background exists elsewhere in the image instead (e.g. the far
-    side, or the gap to the other shape), which was silently inflating the
-    reported mean diameter by 2x or more. A single pixel of real background
-    on every side is enough to fix it (verified: 1px, 2px, 10px, 30px all
-    give the identical, correct result) -- PAD_PIXELS uses a small safety
-    margin above that, and being defined in PIXELS (not physical size) it
-    stays negligible overhead at any resolution.
+    The returned image is padded with background on every side, covering a
+    FIXED physical margin PAD_UM (see pad_pixels_for()) regardless of
+    `pixelwidth` -- i.e. more pad pixels at finer resolutions, not fewer.
+    Without this, the square/circle's outer edges sit exactly on the array
+    boundary (the whole point of the tight bounding box), and Analysis_neu's
+    distance_transform_edt has no notion that "off the edge of the array"
+    means background -- it only measures distance to actual zero-valued
+    pixels *within* the array. A shape edge with no real background pixel
+    next to it gets its distance "leak through" to whatever background
+    exists elsewhere in the image instead (e.g. the far side, or the gap to
+    the other shape), which was silently inflating the reported mean
+    diameter by 2x or more. A single pixel of real background on every side
+    is enough to fix it (verified: 1px, 2px, 10px, 30px all give the
+    identical, correct result) -- PAD_UM uses a small safety margin above
+    that. Padding a FIXED PIXEL COUNT instead (as this used to do) would
+    shrink the physical margin toward 0 um as pixelwidth shrinks, so the
+    total field of view (width_um + 2*pad_um) would keep changing across the
+    sweep -- which, in an imshow plot using that extent, makes the shape's
+    own outline look like it drifts/grows between pixel widths even though
+    the underlying continuous geometry never changes. A fixed physical
+    margin keeps the field of view identical at every pixel width.
     """
     width_um, height_um = geom["width_um"], geom["height_um"]
     n_cols = max(1, int(round(width_um / pixelwidth)))
@@ -379,16 +421,17 @@ def rasterize(geom, pixelwidth, mode=PIXELIZATION_MODE, supersample=SUPERSAMPLE)
     else:
         raise ValueError(f"Unknown pixelization mode: {mode!r}")
 
-    img = np.pad(img, PAD_PIXELS, mode="constant", constant_values=0)
-    return img, n_rows + 2 * PAD_PIXELS, n_cols + 2 * PAD_PIXELS
+    pad_px = pad_pixels_for(pixelwidth)
+    img = np.pad(img, pad_px, mode="constant", constant_values=0)
+    return img, n_rows + 2 * pad_px, n_cols + 2 * pad_px
 
 
 def analyze_dummy(binary_img, dx_res, plot=False):
-    """Route the array through Analysis_neu's real 'dummy image' code path
+    """Route the array through hypopy_pore_analysis.analyze_binary() -- the
+    canonical wrapper around Analysis_neu's real 'dummy image' code path
     (paths["file"] == "dummy"), i.e. the exact function the real program
     calls for an already-binarized image."""
-    paths = {"file": "dummy", "image": binary_img, "dx": dx_res}
-    return an.process_single_file(paths, save_path="", plot=plot)
+    return hpa.analyze_binary(binary_img, dx_res, plot=plot)
 
 
 def build_frame(distance_um, pixelwidth, mode=PIXELIZATION_MODE):
@@ -405,7 +448,7 @@ def build_frame(distance_um, pixelwidth, mode=PIXELIZATION_MODE):
 
 def main():
     distances = np.linspace(D_START, D_END, N)
-    pixelwidths = np.linspace(PW_START, PW_END, N)
+    pixelwidths = build_pixelwidths()
     analytic_mode = ANALYTIC_MODE_MAP[PIXELIZATION_MODE]
 
     matrix = np.zeros((N, N), dtype=float)
@@ -437,20 +480,19 @@ def main():
     np.save(os.path.join(out_dir, "synthetic_pore_sweep_matrix.npy"), matrix)
     np.savetxt(os.path.join(out_dir, "synthetic_pore_sweep_matrix.csv"), matrix,
                delimiter=",", header=f"rows=distance {D_START}->{D_END} um ({N} steps), "
-                                     f"cols=pixelwidth {PW_START}->{PW_END} um/px ({N} steps), "
+                                     f"cols=pixelwidth {PW_START} divided by 1..{N} down to {pixelwidths[-1]:.6g} um/px ({N} steps), "
                                      f"pixelization_mode={PIXELIZATION_MODE}")
 
-    plot_heatmap(matrix, distances, pixelwidths, out_dir)
+    plot_heatmap(matrix, distances, pixelwidths)
     make_clip(pixelwidths, out_dir)
 
     if COMPUTE_ANALYTIC:
         np.save(os.path.join(out_dir, "synthetic_pore_sweep_matrix_analytic.npy"), analytic_matrix)
         np.savetxt(os.path.join(out_dir, "synthetic_pore_sweep_matrix_analytic.csv"), analytic_matrix,
                    delimiter=",", header=f"rows=distance {D_START}->{D_END} um ({N} steps), "
-                                         f"cols=pixelwidth {PW_START}->{PW_END} um/px ({N} steps), "
+                                         f"cols=pixelwidth {PW_START} divided by 1..{N} down to {pixelwidths[-1]:.6g} um/px ({N} steps), "
                                          f"analytic_mode={analytic_mode} (nested pyramids/cone, exact union area)")
-        plot_heatmap(analytic_matrix, distances, pixelwidths, out_dir,
-                     filename="synthetic_pore_sweep_heatmap_analytic.png",
+        plot_heatmap(analytic_matrix, distances, pixelwidths,
                      title=f"Analytical mean pore diameter (µm) — nested pyramids, mode: {analytic_mode}")
 
         diff = matrix - analytic_matrix
@@ -459,7 +501,7 @@ def main():
               f"max |diff| = {np.abs(diff).max():.4f} µm")
 
 
-def plot_heatmap(matrix, distances, pixelwidths, out_dir, filename="synthetic_pore_sweep_heatmap.png", title=None):
+def plot_heatmap(matrix, distances, pixelwidths, title=None):
     fig, ax = plt.subplots(figsize=(7.5, 6.0))
     im = ax.imshow(matrix, origin="upper", aspect="auto", cmap="viridis")
 
@@ -470,7 +512,7 @@ def plot_heatmap(matrix, distances, pixelwidths, out_dir, filename="synthetic_po
     xt = tick_idx(len(pixelwidths))
     yt = tick_idx(len(distances))
     ax.set_xticks(xt)
-    ax.set_xticklabels([f"{pixelwidths[k]:.2f}" for k in xt], rotation=45, ha="right")
+    ax.set_xticklabels([f"{pixelwidths[k]:.3g}" for k in xt], rotation=45, ha="right")
     ax.set_yticks(yt)
     ax.set_yticklabels([f"{distances[k]:.1f}" for k in yt])
 
@@ -481,10 +523,8 @@ def plot_heatmap(matrix, distances, pixelwidths, out_dir, filename="synthetic_po
     cbar = fig.colorbar(im, ax=ax)
     cbar.set_label("Mean pore diameter [µm]")
 
-    out_path = os.path.join(out_dir, filename)
-    fig.savefig(out_path, dpi=200, bbox_inches="tight")
+    plt.show()
     plt.close(fig)
-    print(f"Saved matrix to synthetic_pore_sweep_matrix.{{npy,csv}} and heatmap to {out_path}")
 
 
 def make_clip(pixelwidths, out_dir, fps=CLIP_FPS, dpi=CLIP_DPI):
@@ -506,10 +546,15 @@ def make_clip(pixelwidths, out_dir, fps=CLIP_FPS, dpi=CLIP_DPI):
         img, eff_pw, result = build_frame(CLIP_DISTANCE, pw)
         _, n_cols = img.shape
 
-        # rasterize() pads the image by PAD_PIXELS of background on every
-        # side (see its docstring), so the physical extent is a bit larger
-        # than geom's raw width/height -- account for that here too.
-        pad_um = PAD_PIXELS * eff_pw
+        # rasterize() pads the image by a FIXED PHYSICAL margin (PAD_UM) of
+        # background on every side (see its docstring), so the physical
+        # extent is a bit larger than geom's raw width/height -- account for
+        # that here too. Using the same pad_pixels_for(eff_pw) as rasterize()
+        # keeps this frame's extent consistent with the array it actually
+        # produced, and -- because the margin is physical, not pixel-count
+        # based -- IDENTICAL across every frame of the clip, so the shape's
+        # own outline doesn't appear to drift as pixelwidth changes.
+        pad_um = pad_pixels_for(eff_pw) * eff_pw
         width_um = geom["width_um"] + 2 * pad_um
         height_um = geom["height_um"] + 2 * pad_um
 
@@ -522,7 +567,7 @@ def make_clip(pixelwidths, out_dir, fps=CLIP_FPS, dpi=CLIP_DPI):
 
         unit = result["pore_diameter_unit"]
         dx_res = 1.0 / eff_pw
-        _, bar_len_px, bar_label = an.find_reasonable_scale_bar_length(n_cols, dx_res, unit=unit)
+        _, bar_len_px, bar_label = hpa.scale_bar(n_cols, dx_res, unit=unit)
         bar_len_um = bar_len_px * eff_pw
         bar_height_um = height_um * 0.02
         bar_x = width_um - bar_len_um - bar_height_um

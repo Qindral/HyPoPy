@@ -356,34 +356,15 @@ def _compute_pore_stats(img, opened_image, dx_res, correction_factor=6):
     labels = label(pores_mask)
     porosity = np.round((1 - np.sum(img == 0) / np.sum(img > -1)) * 100, 3)
 
-    coords_num = np.concatenate((np.arange(3, 10, 1), np.arange(2, 10, 1) ** 2 + 6))
-    coord_len = []
-    for i in coords_num:
-        coords = peak_local_max(dist_array, footprint=np.ones((i, i)), labels=img)
-        coord_len.append(len(coords))
-    with warnings.catch_warnings():
-        # kneed's internal normalization divides by (max(coord_len) - min(coord_len));
-        # when that curve is flat (see the `cluster_point is None` fallback below) it's
-        # a harmless 0/0 -> nan, not a real problem, so don't let it print on every call.
-        warnings.filterwarnings("ignore", category=RuntimeWarning, module="kneed")
-        knee_locator = KneeLocator(coords_num, coord_len, curve='convex', direction='decreasing')
-    cluster_point = knee_locator.elbow
-    if cluster_point is None:
-        # Flat peak-count-vs-footprint curve (e.g. idealized/synthetic shapes
-        # with no multi-scale pore texture): no elbow exists, fall back to the
-        # largest candidate footprint (most conservative merging) instead of
-        # crashing.
-        cluster_point = int(coords_num[-1])
-    coords = peak_local_max(dist_array, footprint=np.ones((cluster_point, cluster_point)), labels=img)
-    mask = np.zeros(dist_array.shape, dtype=bool)
-    mask[tuple(coords.T)] = True
-    markers, _ = ndi.label(mask)
-    labels_ws = watershed(-dist_array, markers, mask=pores_mask)
+    # Share the existing detector with the publication workflow. These options
+    # preserve legacy peak selection; publication mode additionally repairs
+    # unseeded components and uses a consistent cleaned mask throughout.
+    from hypopy_publication.segmentation import edt_watershed
+    labels_ws, _ = edt_watershed(pores_mask, dist_array,
+                                ensure_coverage=False, exclude_border=True)
 
     labels_max_ws = []
-    for l in range(np.max(labels_ws)):
-        if l == 0:
-            continue
+    for l in range(1, int(np.max(labels_ws)) + 1):
         labels_max_ws.append(np.max(dist_array[labels_ws == l]) / dx_res * 2)
 
     sampling_data = []
@@ -425,7 +406,7 @@ def analyze_binary_image(img, opened_image, dx_res, save_path, plot, file_label)
         scale_bar = plt.Rectangle((bar_start_x, bar_start_y), scale_bar_length_pixels, bar_height, color='white')
 
         canvas_ws = np.zeros_like(stats["img"], dtype=float)
-        for j in range(np.max(stats["labels_ws"])):
+        for j in range(1, int(np.max(stats["labels_ws"])) + 1):
             canvas_ws[stats["labels_ws"] == j] = convert_um(np.max(stats["dist_array"][stats["labels_ws"] == j]) * 2 / dx_res, um_to_unit)
         plt.figure()
         plt.title("Artificial Pore Segmentation")
@@ -668,7 +649,7 @@ def process_unthresholded_file(file_path, save_path, plot, threshold_params):
             scale_bar = plt.Rectangle((bar_start_x, bar_start_y), scale_bar_length_pixels, bar_height, color='white')
 
             canvas_ws = np.zeros_like(stats["img"], dtype=float)
-            for j in range(np.max(stats["labels_ws"])):
+            for j in range(1, int(np.max(stats["labels_ws"])) + 1):
                 canvas_ws[stats["labels_ws"] == j] = convert_um(
                     np.max(stats["dist_array"][stats["labels_ws"] == j]) * 2 / dx_res, um_to_unit
                 )
@@ -849,6 +830,10 @@ def process_folder_thresholded(folder_path, save_path):
 
 
 def analyze(parameters, plot=True):
+
+    if parameters.get("methods", {}).get("mode") == "publication":
+        from hypopy_publication.workflow import run_batch
+        return run_batch(parameters["images"], parameters.get("output", "HyPoPy_Results"), figures=plot)
 
     paths = parameters.get("paths", {})
     methods = parameters.get("methods", {})

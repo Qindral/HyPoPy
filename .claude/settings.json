@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python Test_files/2D_interactive_EDM.py --selftest)",
+      "Bash(python -c \"import ast; ast.parse\\(open\\('Test_files/2D_interactive_EDM.py', encoding='utf-8'\\).read\\(\\)\\)\")",
+      "Bash(python -c \"import matplotlib; matplotlib.use\\('TkAgg'\\); import matplotlib.pyplot as plt; print\\('backend ok:', matplotlib.get_backend\\(\\)\\)\")",
+      "Bash(timeout 5 python Test_files/2D_interactive_EDM.py)",
+      "Bash(python -m pip show PyQt6)",
+      "Bash(python -c \"import sys; print\\(sys.executable\\)\")",
+      "Bash(python -c \"import sys; print\\(sys.executable\\); print\\(sys.version\\)\")",
+      "Bash(where python *)",
+      "Bash(C:/Python314/python.exe -m pip list)",
+      "Bash(timeout 6 python Test_files/2D_interactive_EDM.py)",
+      "Bash(echo \"EXIT=$?\")",
+      "Bash(C:/Python314/python.exe -m pip install PyQt6)",
+      "Bash(C:/Python314/python.exe -c ' *)",
+      "Bash(python -c ' *)"
+    ]
+  }
+}

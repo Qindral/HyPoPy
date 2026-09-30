@@ -57,6 +57,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import Analysis_neu as an
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import Test_files.synthetic_edm_crt_ogston as sedm
+# hypopy_pore_analysis.py (sibling module in Test_files/) is the single
+# canonical entry point into Analysis_neu.py's real pipeline -- see its
+# module docstring. Analysis_neu itself (`an`) is still used directly here
+# for extract_scale_info()/_cleanup_binary(), which are preprocessing steps,
+# not the pore-size/EDM method itself.
+import hypopy_pore_analysis as hpa
 
 IMAGE_PATH = r"E:\PhD Data Analysis\SPT 2025 II\SEM Dis_images\20mg_50nm_350kx_011.tif"
 THRESHOLD = 19900  # dark = pore, i.e. pore where raw pixel value <= THRESHOLD
@@ -133,7 +139,7 @@ def main():
     # opening is already done above -- and goes straight into the same
     # _compute_pore_stats() used everywhere else in this project).
     dx_res = 1.0 / pw
-    an_result = an.process_single_file({"file": "dummy", "image": mask_img, "dx": dx_res}, save_path="", plot=False)
+    an_result = hpa.analyze_binary(mask_img, dx_res)
     an_diam_um = an_result["pore_diameter_um"]
     an_std_um = an_result["pore_diameter_std_um"]
 

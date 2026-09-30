@@ -44,10 +44,11 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from scipy.ndimage import distance_transform_edt
 
-# Analysis_neu.py lives in the parent HyPoPy folder, one level up from this
-# script (Test_files/).
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import Analysis_neu as an
+# hypopy_pore_analysis.py (sibling module in Test_files/) is the single
+# canonical entry point into Analysis_neu.py's real pipeline -- see its
+# module docstring.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hypopy_pore_analysis as hpa
 
 # ---------------------------------------------------------------------------
 # Configuration: the SAME arrangement multi_circle_cone_demo.py verified
@@ -231,8 +232,7 @@ def pipeline_metric(width, mode):
     eff_w = effective_width(width)
     img = rasterize_objects(eff_w, mode)
     dx_res = 1.0 / eff_w
-    paths = {"file": "dummy", "image": img, "dx": dx_res}
-    result = an.process_single_file(paths, save_path="", plot=False)
+    result = hpa.analyze_binary(img, dx_res)
     return result["pore_diameter_um"], eff_w
 
 

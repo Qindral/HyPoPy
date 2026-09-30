@@ -163,3 +163,8 @@ cython_debug/
 *.pdf
 *.png
 *.svg
+*.jpg
+*.gif
+*.csv
+*.tif
+*.txt

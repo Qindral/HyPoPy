@@ -1,0 +1,18 @@
+{
+  "images": [
+    {
+      "path": "../Test_files/20mg_50nm_350kx_011.tif",
+      "condition": "Example",
+      "sample": null,
+      "settings": {
+        "threshold_min": 0,
+        "threshold_max": 13435,
+        "threshold_mode": "range",
+        "min_area_px": 9,
+        "exclude_border": true,
+        "cleanup": false,
+        "sensitivity_percent": [-10, -5, 0, 5, 10]
+      }
+    }
+  ]
+}

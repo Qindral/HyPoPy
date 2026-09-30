@@ -40,11 +40,11 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
 
-# Analysis_neu.py lives in the parent HyPoPy folder, one level up from this
-# script (Test_files/); add it to sys.path so this runs regardless of the
-# current working directory.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import Analysis_neu as an
+# hypopy_pore_analysis.py (sibling module in Test_files/) is the single
+# canonical entry point into Analysis_neu.py's real pipeline -- see its
+# module docstring.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hypopy_pore_analysis as hpa
 
 # ---------------------------------------------------------------------------
 # Shared sweep/raster settings (see synthetic_pore_sweep.py for rationale)
@@ -175,11 +175,11 @@ def rasterize(primitives, width_um, height_um, pixelwidth,
 
 
 def analyze_dummy(binary_img, dx_res, plot=False):
-    """Route the array through Analysis_neu's real 'dummy image' code path,
+    """Route the array through hypopy_pore_analysis.analyze_binary() -- the
+    canonical wrapper around Analysis_neu's real 'dummy image' code path,
     i.e. the exact function the real program calls for an already-binarized
     image."""
-    paths = {"file": "dummy", "image": binary_img, "dx": dx_res}
-    return an.process_single_file(paths, save_path="", plot=plot)
+    return hpa.analyze_binary(binary_img, dx_res, plot=plot)
 
 
 # ---------------------------------------------------------------------------
@@ -269,7 +269,7 @@ def make_clip(build_frame_fn, geom_wh_fn, fixed_param, pixelwidths, out_dir, out
 
         unit = result["pore_diameter_unit"]
         dx_res = 1.0 / eff_pw
-        _, bar_len_px, bar_label = an.find_reasonable_scale_bar_length(n_cols, dx_res, unit=unit)
+        _, bar_len_px, bar_label = hpa.scale_bar(n_cols, dx_res, unit=unit)
         bar_len_um = bar_len_px * eff_pw
         bar_height_um = h_um * 0.02
         bar_x = w_um - bar_len_um - bar_height_um
