@@ -17,10 +17,10 @@ apples-to-apples comparable.
 import os
 import sys
 
-# Analysis_neu.py lives in the parent HyPoPy folder, one level up from this
-# module (Test_files/); add it to sys.path so this works regardless of the
+# Analysis_neu.py lives in the software folder, three levels up from this
+# module (tests/throughput/); add it to sys.path so this works regardless of the
 # current working directory (IDE "run" button, terminal, double-click, ...).
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "software"))
 import Analysis_neu as an
 
 

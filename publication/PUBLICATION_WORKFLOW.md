@@ -1,27 +1,27 @@
 # HyPoPy publication workflow
 
-The publication extension preserves the original GUI and analysis entry points. Start `python UI2.py` and choose **Publication analysis**, or use the CLI below. No inferential statistics are run. Pores are nested within SEM images, images within samples, and samples within conditions; images from the same sample are not automatically independent.
+The publication extension preserves the original GUI and analysis entry points. Start `python software/UI2.py` and choose **Publication analysis**, or use the CLI below. No inferential statistics are run. Pores are nested within SEM images, images within samples, and samples within conditions; images from the same sample are not automatically independent.
 
 ## Existing architecture and integration
 
 | Existing code | Responsibility | Change |
 | --- | --- | --- |
-| `UI2.py: AnalysisApp`, `ThresholdDialog` | File/folder selection, threshold previews, Tkinter result display | Adds a publication window with multiple images, per-image metadata/settings, boundary preview and batch export. Original actions remain available. |
-| `Analysis_neu.py: threshold_range_mask`, `threshold_single_mask`, `_cleanup_binary` | Thresholding and optional 3×3 morphological cleanup | Reused directly by the new workflow. |
-| `Analysis_neu.py: _compute_pore_stats` | EDT, peak-footprint knee selection, watershed, pixel-based statistics and sampling | Extracted the detector to a shared function. Legacy parameters retain old peak behavior; fixed omission of the final watershed label. |
-| `Analysis_neu.py: analyze_binary_image`, `process_unthresholded_file` | Legacy plots and return dictionaries | Retained; final-label coloring fixed in both plotting paths. |
-| `Analysis_neu.py: analyze`, `_save_figure` | Legacy dispatch and dated output folders | Added `publication` dispatch; new structured exports have their own module. |
+| `software/UI2.py: AnalysisApp`, `ThresholdDialog` | File/folder selection, threshold previews, Tkinter result display | Adds a publication window with multiple images, per-image metadata/settings, boundary preview and batch export. Original actions remain available. |
+| `software/Analysis_neu.py: threshold_range_mask`, `threshold_single_mask`, `_cleanup_binary` | Thresholding and optional 3×3 morphological cleanup | Reused directly by the new workflow. |
+| `software/Analysis_neu.py: _compute_pore_stats` | EDT, peak-footprint knee selection, watershed, pixel-based statistics and sampling | Extracted the detector to a shared function. Legacy parameters retain old peak behavior; fixed omission of the final watershed label. |
+| `software/Analysis_neu.py: analyze_binary_image`, `process_unthresholded_file` | Legacy plots and return dictionaries | Retained; final-label coloring fixed in both plotting paths. |
+| `software/Analysis_neu.py: analyze`, `_save_figure` | Legacy dispatch and dated output folders | Added `publication` dispatch; new structured exports have their own module. |
 
-New modules are in `hypopy_publication/`: `settings`, `calibration`, `segmentation`, `measurements`, `quality_control`, `statistics`, `plotting`, `export`, `workflow`, and `gui`. Quantitative calculations are independent of plotting. The shared EDT/watershed detector avoids a second implementation of HyPoPy's peak-selection heuristic.
+New modules are in `software/hypopy_publication/`: `settings`, `calibration`, `segmentation`, `measurements`, `quality_control`, `statistics`, `plotting`, `export`, `workflow`, and `gui`. Quantitative calculations are independent of plotting. The shared EDT/watershed detector avoids a second implementation of HyPoPy's peak-selection heuristic.
 
 ## Run it
 
 Use the existing environment, or install `requirements-publication.txt` into a Python 3.10+ environment with Tk support. The implementation was tested with the repository's Python 3.12 environment; every output records exact installed versions and source hashes.
 
 ```powershell
-.\.venv\Scripts\python.exe UI2.py
-.\.venv\Scripts\python.exe publication_analysis.py --manifest publication/example_manifest.json --output HyPoPy_Results_Example
-.\.venv\Scripts\python.exe publication_analysis.py --reproduce HyPoPy_Results_Example/analysis_settings.json --output HyPoPy_Results_Replay
+.\.venv\Scripts\python.exe software\UI2.py
+.\.venv\Scripts\python.exe software\publication_analysis.py --manifest publication/example_manifest.json --output <results-folder>
+.\.venv\Scripts\python.exe software\publication_analysis.py --reproduce <results-folder>\analysis_settings.json --output <replay-results-folder>
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 

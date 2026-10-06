@@ -1,7 +1,8 @@
 """Inventory and contact sheets for the read-only Lyo/CPT SEM comparison."""
 from pathlib import Path
 import sys
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "software"))
 import re
 import json
 import numpy as np
@@ -12,7 +13,7 @@ from scipy.ndimage import laplace, gaussian_filter
 from hypopy_publication.calibration import read_calibration
 
 SOURCE = Path(r"H:\Daten Promotion Sicherung\SEM")
-OUT = Path(__file__).resolve().parents[1] / "Lyo_CPT_Comparison"
+OUT = Path(r"E:\PhD Data Analysis\SPT 2025 II\Visualizations\PhD Dis Bilder\Experiments and Results - Data\HyPoPy Results")
 
 
 def inventory():

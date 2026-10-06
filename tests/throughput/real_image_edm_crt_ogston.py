@@ -53,11 +53,11 @@ import matplotlib.pyplot as plt  # no matplotlib.use("Agg") -- see
                                   # displays (plt.show()), doesn't save
 from scipy.ndimage import distance_transform_edt
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "software"))
 import Analysis_neu as an
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import Test_files.synthetic_edm_crt_ogston as sedm
-# hypopy_pore_analysis.py (sibling module in Test_files/) is the single
+import synthetic_edm_crt_ogston as sedm
+# hypopy_pore_analysis.py (sibling module in tests/throughput/) is the single
 # canonical entry point into Analysis_neu.py's real pipeline -- see its
 # module docstring. Analysis_neu itself (`an`) is still used directly here
 # for extract_scale_info()/_cleanup_binary(), which are preprocessing steps,

@@ -8,7 +8,7 @@ The script writes three kinds of figures:
 
 Run from the repository root with:
 
-    python Test_files/edm_convergence_visualization.py
+    python tests/throughput/edm_convergence_visualization.py
 """
 
 from __future__ import annotations

@@ -3,6 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 import json
+import sys
 import tempfile
 import unittest
 import numpy as np
@@ -11,6 +12,11 @@ from PIL import Image
 from scipy import ndimage as ndi
 from skimage.draw import disk
 from tifffile import imwrite
+
+SOFTWARE_DIR = Path(__file__).resolve().parents[1] / "software"
+if str(SOFTWARE_DIR) not in sys.path:
+    sys.path.insert(0, str(SOFTWARE_DIR))
+
 from hypopy_publication.settings import AnalysisSettings
 from hypopy_publication.segmentation import edt_watershed
 from hypopy_publication.measurements import measure_pores

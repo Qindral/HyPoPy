@@ -1,0 +1,10 @@
+# Existing HyPoPy dependencies, also used by the publication extension.
+numpy>=1.26
+scipy>=1.11
+pandas>=2.1
+scikit-image>=0.22
+matplotlib>=3.8
+Pillow>=10
+tifffile>=2023.9.26
+opencv-python>=4.8
+kneed>=0.8

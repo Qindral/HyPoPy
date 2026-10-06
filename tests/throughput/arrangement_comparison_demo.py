@@ -44,7 +44,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from scipy.ndimage import distance_transform_edt
 
-# hypopy_pore_analysis.py (sibling module in Test_files/) is the single
+# hypopy_pore_analysis.py (sibling module in tests/throughput/) is the single
 # canonical entry point into Analysis_neu.py's real pipeline -- see its
 # module docstring.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

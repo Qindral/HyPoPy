@@ -833,14 +833,15 @@ def analyze(parameters, plot=True):
 
     if parameters.get("methods", {}).get("mode") == "publication":
         from hypopy_publication.workflow import run_batch
-        return run_batch(parameters["images"], parameters.get("output", "HyPoPy_Results"), figures=plot)
+        from hypopy_publication.results_path import new_results_dir
+        return run_batch(parameters["images"], parameters.get("output") or new_results_dir(), figures=plot)
 
     paths = parameters.get("paths", {})
     methods = parameters.get("methods", {})
     threshold_params = parameters.get("threshold", {})
-    executable_path = os.path.dirname(os.path.abspath(__file__))
     date = datetime.now().strftime("%Y%m%d")
-    save_path = os.path.join(executable_path, f"Results{date}")
+    from hypopy_publication.results_path import new_results_dir
+    save_path = parameters.get("output") or str(new_results_dir(f"Results{date}"))
     if not os.path.exists(save_path):
         os.makedirs(save_path)
 

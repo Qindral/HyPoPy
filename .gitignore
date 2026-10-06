@@ -160,6 +160,12 @@ cython_debug/
 #.idea/
 /Results20260203
 /Results20260202
+/Output/
+/HyPoPy_Results*/
+/Results20*/
+/Lyo_CPT_Comparison/Results/
+/Lyo_CPT_Comparison/Review/
+/.test-tmp/
 *.pdf
 *.png
 *.svg
@@ -168,3 +174,9 @@ cython_debug/
 *.csv
 *.tif
 *.txt
+!software/requirements-publication.txt
+!tests/fixtures/*.tif
+__pycache__/
+.pytest_cache/
+/tests/throughput/outputs/
+*.tif

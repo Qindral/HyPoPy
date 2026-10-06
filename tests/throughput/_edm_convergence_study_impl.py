@@ -15,8 +15,8 @@ metric used by ``Analysis_neu.py``.
 
 Example:
 
-    python Test_files/edm_convergence_study.py
-    python Test_files/edm_convergence_study.py --resolutions 50 100 200 400
+    python tests/throughput/_edm_convergence_study_impl.py
+    python tests/throughput/_edm_convergence_study_impl.py --resolutions 50 100 200 400
 """
 
 from __future__ import annotations

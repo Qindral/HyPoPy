@@ -1,9 +1,10 @@
-"""CLI: python publication_analysis.py --manifest images.json --output HyPoPy_Results."""
+"""CLI: python software/publication_analysis.py --manifest images.json --output <results-folder>."""
 
 import argparse
 import json
 from pathlib import Path
 from hypopy_publication.workflow import run_batch, reproduce
+from hypopy_publication.results_path import new_results_dir
 
 
 def main():
@@ -11,7 +12,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--manifest", type=Path, help="JSON list of image entries, or {images: [...]}.")
     source.add_argument("--reproduce", type=Path, help="Previously exported analysis_settings.json")
-    parser.add_argument("--output", default="HyPoPy_Results", type=Path)
+    parser.add_argument("--output", default=new_results_dir(), type=Path)
     parser.add_argument("--no-figures", action="store_true", help="Export tables, settings and masks only")
     args = parser.parse_args()
     if args.reproduce:

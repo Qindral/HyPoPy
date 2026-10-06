@@ -135,7 +135,10 @@ def threshold_sensitivity(result):
     return pd.DataFrame(rows)
 
 
-def run_batch(entries, output="HyPoPy_Results", figures=True, progress=None):
+def run_batch(entries, output=None, figures=True, progress=None):
+    if output is None:
+        from .results_path import new_results_dir
+        output = new_results_dir()
     """Analyze entries {path, condition?, sample?, settings?}; export atomically.
 
     Inputs are unique images. Existing nonempty output folders are rejected to

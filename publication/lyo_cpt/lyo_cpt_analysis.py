@@ -3,13 +3,13 @@
 Reads the SEM archive read-only, documents per-image selection decisions and
 runs the HyPoPy publication workflow on the evaluable images only.
 
-Run: .venv\\Scripts\\python.exe Lyo_CPT_Comparison\\lyo_cpt_analysis.py [output_folder]
+Run: .venv\\Scripts\\python.exe publication\\lyo_cpt\\lyo_cpt_analysis.py [output_folder]
 """
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path[:0] = [str(ROOT / "software"), str(ROOT)]  # package moved to software/ in the repo reorganisation
 
 import numpy as np
 import pandas as pd
@@ -23,6 +23,7 @@ from granulometry import opening_curve, quantile_width
 
 SOURCE = Path(r"H:\Daten Promotion Sicherung\SEM")
 HERE = Path(__file__).resolve().parent
+OUTPUT_ROOT = Path(r"E:\PhD Data Analysis\SPT 2025 II\Visualizations\PhD Dis Bilder\Experiments and Results - Data\HyPoPy Results")
 DATA_BAR_ROWS = 70  # FEI data bar: rows 1024-1093 in the 1536x1094 Lyo images
 SIGMA_PX = 1.0      # light denoising before thresholding, identical for all images
 
@@ -39,13 +40,13 @@ GROUPS = {
 # shift) and the scan with the better noise-robust SNR was kept.
 SELECTION = [
     # --- Lyophilisation -------------------------------------------------------
-    ("Lyophilisation/20mg_50nm_bulk_1500kx_001.tif", None, "bulk", "Duplikat von bulk_1500x_003 (r=0,85); geringeres SNR"),
-    ("Lyophilisation/20mg_50nm_bulk_1500x_003.tif", "Lyo_overview", "bulk", "Übersicht, viele Poren im Bildfeld"),
-    ("Lyophilisation/20mg_50nm_bulk_1500x_012.tif", "Lyo_overview", "bulk", "Übersicht, viele Poren im Bildfeld"),
-    ("Lyophilisation/20mg_50nm_bulk_2500x_009.tif", "Lyo_overview", "bulk", "Übersicht, viele Poren im Bildfeld"),
-    ("Lyophilisation/20mg_50nm_bulk_2500x_011.tif", "Lyo_overview", "bulk", "Übersicht; großflächige Wand links (reale Struktur)"),
-    ("Lyophilisation/20mg_50nm_inj_1500x_001.tif", "Lyo_overview", "inj", "Übersicht, viele Poren im Bildfeld"),
-    ("Lyophilisation/20mg_50nm_inj_2kx_005.tif", "Lyo_overview", "inj", "Übersicht, viele Poren im Bildfeld"),
+    ("Lyophilisation/20mg_50nm_bulk_1500kx_001.tif", None, "bulk", "Duplikat von bulk_1500x_003 (r=0,85); Feld ausgeschlossen, s. dort"),
+    ("Lyophilisation/20mg_50nm_bulk_1500x_003.tif", None, "bulk", "kollabierte Lamellen statt offenem Porennetz; Otsu-Maske verschmilzt Wandflächen zu Riesenpore (QC large_connected_region)"),
+    ("Lyophilisation/20mg_50nm_bulk_1500x_012.tif", "Lyo_overview", "bulk", "Übersicht, offenes Porennetz, Segmentierung visuell geprüft"),
+    ("Lyophilisation/20mg_50nm_bulk_2500x_009.tif", "Lyo_overview", "bulk", "Übersicht, offenes Porennetz; Einschränkung: glatte Wand rechts teilweise als Pore (< QC-Grenze)"),
+    ("Lyophilisation/20mg_50nm_bulk_2500x_011.tif", None, "bulk", "großflächige Wand: Oberflächenrauheit erzeugt Pseudo-Poren, tiefe Wand als Riesenpore (QC large_connected_region)"),
+    ("Lyophilisation/20mg_50nm_inj_1500x_001.tif", "Lyo_overview", "inj", "Übersicht, offenes Porennetz, Segmentierung visuell geprüft"),
+    ("Lyophilisation/20mg_50nm_inj_2kx_005.tif", "Lyo_overview", "inj", "Übersicht, offenes Porennetz, Segmentierung visuell geprüft"),
     ("Lyophilisation/20mg_50nm_bulk_5kx_005.tif", None, "bulk", "Bildfeld 83 µm: nur wenige, großteils angeschnittene Poren"),
     ("Lyophilisation/20mg_50nm_bulk_6500kx_007.tif", None, "bulk", "kollabierte Wandfragmente/Bakterien, kein Porennetz"),
     ("Lyophilisation/20mg_50nm_bulk_8kx_004.tif", None, "bulk", "Bildfeld 52 µm < Porengröße; einzelne Wände"),
@@ -141,8 +142,9 @@ def build_entries():
 
 def main(output):
     entries, selection, curves = build_entries()
-    selection.to_csv(HERE / "Image_Selection.csv", index=False, encoding="utf-8-sig")
-    curves.to_csv(HERE / "Granulometry_Curves.csv", index=False, encoding="utf-8-sig")
+    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+    selection.to_csv(OUTPUT_ROOT / "Image_Selection.csv", index=False, encoding="utf-8-sig")
+    curves.to_csv(OUTPUT_ROOT / "Granulometry_Curves.csv", index=False, encoding="utf-8-sig")
     result = run_batch(entries, output, figures=True, progress=lambda m: print(m, flush=True))
     cols = ["Condition", "Sample", "Image", "N_detected", "N_pores", "pore_density_um2",
             "median_equivalent_diameter_nm", "area_fraction_retained", "resolved_peak_footprint_px", "QC_flags"]
@@ -151,4 +153,4 @@ def main(output):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "HyPoPy_Run")
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else OUTPUT_ROOT / "Alternative_HyPoPy_Run")

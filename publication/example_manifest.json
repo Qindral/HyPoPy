@@ -1,7 +1,7 @@
 {
   "images": [
     {
-      "path": "../Test_files/20mg_50nm_350kx_011.tif",
+      "path": "../tests/fixtures/20mg_50nm_350kx_011.tif",
       "condition": "Example",
       "sample": null,
       "settings": {

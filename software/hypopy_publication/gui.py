@@ -236,7 +236,8 @@ class PublicationWindow(tk.Toplevel):
         parent = filedialog.askdirectory(parent=self, title="Select parent folder for a new HyPoPy_Results folder")
         if not parent:
             return
-        output = Path(parent) / ("HyPoPy_Results_" + datetime.now().strftime("%Y%m%d_%H%M%S"))
+        from .results_path import new_results_dir
+        output = new_results_dir()
         entries = json.loads(json.dumps(list(self.entries.values())))
         self.start_job(lambda: run_batch(entries, output, progress=lambda msg: self.messages.put(("progress", msg))), "export")
 

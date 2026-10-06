@@ -11,8 +11,8 @@ from scipy.ndimage import gaussian_filter
 from skimage.filters import threshold_otsu
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "Lyo_CPT_Comparison"
-MANIFEST = PACKAGE / "analysis_manifest.json"
+PACKAGE = Path(r"E:\PhD Data Analysis\SPT 2025 II\Visualizations\PhD Dis Bilder\Experiments and Results - Data\HyPoPy Results")
+MANIFEST = ROOT / "publication" / "lyo_cpt" / "analysis_manifest.json"
 OUTPUT = PACKAGE / "Results"
 DIAMETER_FLOOR_UM = 0.135
 PEAK_SUPPRESSION_UM = 0.405
@@ -21,10 +21,11 @@ SENSITIVITY_PERCENT = [-10, -5, 0, 5, 10]
 
 
 def main():
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(ROOT / "software"))
     from hypopy_publication.calibration import read_calibration
     from hypopy_publication.workflow import load_image, run_batch
 
+    PACKAGE.mkdir(parents=True, exist_ok=True)
     config = json.loads(MANIFEST.read_text(encoding="utf-8"))
     entries, audit = [], []
     for item in config["images"]:

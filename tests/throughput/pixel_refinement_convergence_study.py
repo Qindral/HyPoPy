@@ -53,7 +53,7 @@ import matplotlib.pyplot as plt  # no matplotlib.use("Agg") on purpose -- this
 from scipy.ndimage import gaussian_filter
 
 # hypopy_pore_analysis.py and synthetic_edm_crt_ogston.py are sibling
-# modules in Test_files/; add this script's own dir to sys.path so the
+# modules in tests/throughput/; add this script's own dir to sys.path so the
 # sibling imports work regardless of the current working directory.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hypopy_pore_analysis as hpa
