@@ -56,8 +56,32 @@ def thumbnail(path):
     return (a - a.mean()) / a.std()
 
 
-def field_ids(table, source):
-    """Union duplicate scans (same pixel size, r >= 0.7) into one field id."""
+# Same sample region imaged several times (other exposure, shift or magnification), found by an
+# exposure-invariant, shift- and scale-tolerant template match (ZNCC) of all image pairs and
+# checked visually (2026-10-08). Each group counts as ONE field in the overall view.
+# Typical unrelated pairs reach r = 0.2-0.5; listed groups r = 0.74-0.99.
+DUPLICATE_GROUPS = [
+    # 20mg_100nm 80kx: 005/006 and 007/008 are the same region zoomed (1.4x), 009/010 shifted with overlap
+    ["20mg_100nm_80kx_005.tif", "20mg_100nm_80kx_006.tif", "20mg_100nm_80kx_007.tif",
+     "20mg_100nm_80kx_008.tif", "20mg_100nm_80kx_009.tif", "20mg_100nm_80kx_010.tif"],
+    ["20mg_100nm_80kx_011.tif", "20mg_100nm_80kx_012.tif"],
+    # 20mg_50nm: 500kx images are 1.43x zooms into the 350kx fields
+    ["20mg_50nm_350kx_007.tif", "20mg_50nm_350kx_008.tif", "20mg_50nm_500kx_009.tif", "20mg_50nm_500kx_010.tif"],
+    ["20mg_50nm_350kx_011.tif", "20mg_50nm_350kx_012.tif", "20mg_50nm_500kx_013.tif", "20mg_50nm_500kx_014.tif"],
+    ["42mg_100nm_200kx_005.tif", "42mg_100nm_200kx_006.tif"],
+    ["42mg_50nm_100kx_001.tif", "42mg_50nm_100kx_002.tif"],
+    ["42mg_50nm_200kx_005.tif", "42mg_50nm_200kx_006.tif"],
+    ["20mg_50nm_bulk_5kx_005.tif", "20mg_50nm_bulk_10kx_006.tif"],  # 10kx zoom into 5kx (both QC-excluded)
+]
+# Not confirmed (r = 0.70-0.78, visually ambiguous) – enable to treat as duplicates:
+UNCERTAIN_GROUPS = [
+    ["42mg_100nm_100kx_004.tif", "42mg_100nm_200kx_005.tif", "42mg_100nm_200kx_006.tif"],  # r = 0.70
+    ["20mg_50nm_inj_1500x_001.tif", "20mg_50nm_inj_2kx_005.tif"],                         # r = 0.78
+]
+
+
+def field_ids(table, source, groups=DUPLICATE_GROUPS):
+    """Union duplicate scans into one field id: listed groups, plus same-pixel-size pairs with r >= 0.7."""
     parent = list(range(len(table)))
 
     def root(i):
@@ -66,13 +90,20 @@ def field_ids(table, source):
             i = parent[i]
         return i
 
-    thumbs = {i: thumbnail(source / table.Bild.iloc[i]) for i in range(len(table))}
+    names = [Path(n).name for n in table.Bild]
+    for group in groups:
+        members = [i for i, n in enumerate(names) if n in group]
+        for j in members[1:]:
+            parent[root(j)] = root(members[0])
+
+    thumbs = {i: thumbnail(source / table.Bild.iloc[i]) if (source / table.Bild.iloc[i]).exists() else None
+              for i in range(len(table))}
     for i in range(len(table)):
         for j in range(i + 1, len(table)):
             if not np.isclose(table.pixel_size_nm.iloc[i], table.pixel_size_nm.iloc[j], rtol=1e-3):
                 continue
             a, b = thumbs[i], thumbs[j]
-            if a.shape != b.shape:
+            if a is None or b is None or a.shape != b.shape:
                 continue
             r = (np.fft.ifft2(np.fft.fft2(a) * np.conj(np.fft.fft2(b))).real / a.size).max()
             if r >= 0.7:
@@ -142,6 +173,238 @@ def plot_method(fields, groups, key, result):
         save_figure(fig, result / filename)
 
 
+CASE_LABELS = {"Lyo 20 mg": "Lyophilisation\n20 mg/ml", "CPT 20 mg": "CPT\n20 mg/ml", "CPT 42 mg": "CPT\n42 mg/ml"}
+# Grey scale only: HyPoPy black, local thickness grey.
+METHOD_STYLE = {"d_nm": ("HyPoPy", "black", "o", -0.15),
+                "lt_nm": ("Local Thickness", "0.55", "D", +0.15)}
+AXIS_LW = 1.0
+
+
+def plot_comparison(fields, result):
+    """Both methods per case: individual fields + mean ± SD, linear nm axis broken between CPT and Lyo."""
+    data = fields[fields.QC == "ok"]
+    cases = [c for c in CASE_LABELS if c in set(data.Gruppe)] + sorted(set(data.Gruppe) - set(CASE_LABELS))
+    rows = []
+    for case in cases:
+        part = data[data.Gruppe == case]
+        for column, (name, _, _, _) in METHOD_STYLE.items():
+            v = part[column].dropna()
+            rows.append({"Fall": CASE_LABELS.get(case, case).replace("\n", " "), "Methode": name,
+                         "n_Bildfelder": len(v), "Mittelwert_nm": v.mean(),
+                         "SD_nm": v.std(ddof=1) if len(v) > 1 else np.nan,
+                         "Median_nm": v.median(), "Min_nm": v.min(), "Max_nm": v.max()})
+    stats = pd.DataFrame(rows)
+    stats.to_csv(result / "Porengroesse_Vergleich.csv", index=False, encoding="utf-8-sig")
+
+    columns = list(METHOD_STYLE)
+    upper_cases = [c for c in cases if c.startswith("Lyo")]
+    lower_cases = [c for c in cases if not c.startswith("Lyo")]
+
+    def span(case_list):
+        part = data[data.Gruppe.isin(case_list)]
+        values = part[columns].to_numpy(dtype=float)
+        means = part.groupby("Gruppe")[columns].mean().to_numpy()
+        sds = part.groupby("Gruppe")[columns].std(ddof=1).fillna(0).to_numpy()
+        return min(np.nanmin(values), np.nanmin(means - sds)), max(np.nanmax(values), np.nanmax(means + sds))
+
+    broken = bool(upper_cases and lower_cases)
+    rng = np.random.default_rng(3)
+    with mpl.rc_context({**STYLE, "axes.linewidth": AXIS_LW}):
+        fig = Figure(figsize=(4.8, 4.2), layout="constrained")
+        FigureCanvasAgg(fig)
+        if broken:
+            ax_top, ax_bot = fig.subplots(2, 1, sharex=True, height_ratios=[1, 1.35],
+                                          gridspec_kw={"hspace": 0.04})
+            axes = (ax_top, ax_bot)
+        else:
+            ax_bot = fig.subplots()
+            axes = (ax_bot,)
+        for i, case in enumerate(cases):
+            part = data[data.Gruppe == case]
+            for column, (name, color, marker, offset) in METHOD_STYLE.items():
+                v = part[column].dropna().to_numpy()
+                if not len(v):
+                    continue
+                mean, sd = v.mean(), (v.std(ddof=1) if len(v) > 1 else 0.0)
+                for ax in axes:
+                    ax.scatter(i + offset - 0.07 + rng.uniform(-0.04, 0.04, len(v)), v, s=11, marker=marker,
+                               facecolors="none", edgecolors=color, linewidths=0.6, zorder=2)
+                    ax.errorbar(i + offset + 0.05, mean, yerr=sd, fmt=marker, color=color, mfc=color, mec=color,
+                                ms=6, capsize=3, elinewidth=1.1, capthick=1.1, zorder=3)
+        ax_bot.set_xticks(range(len(cases)), [CASE_LABELS.get(c, c) for c in cases])
+        ax_bot.set_xlim(-0.6, len(cases) - 0.4)
+        for ax in axes:
+            # identical spines and ticks on x and y; no minor ticks
+            for spine in ax.spines.values():
+                spine.set_linewidth(AXIS_LW)
+            ax.minorticks_off()
+            ax.tick_params(which="major", width=AXIS_LW, length=4)
+        ax_bot.tick_params(axis="x", which="both", top=False)
+        if broken:
+            lo, hi = span(lower_cases)
+            ax_bot.set_ylim(0, hi * 1.12)
+            lo, hi = span(upper_cases)
+            pad = 0.12 * (hi - lo)
+            ax_top.set_ylim(max(0, lo - pad), hi + pad)
+            ax_top.spines["bottom"].set_visible(False)
+            ax_bot.spines["top"].set_visible(False)
+            ax_top.tick_params(axis="x", which="both", bottom=False, top=False, labelbottom=False)
+            d = 0.012
+            for ax, y in ((ax_top, 0), (ax_bot, 1)):
+                kw = dict(transform=ax.transAxes, color="black", clip_on=False, lw=AXIS_LW)
+                ax.plot((-d, +d), (y - 2 * d, y + 2 * d), **kw)
+                ax.plot((1 - d, 1 + d), (y - 2 * d, y + 2 * d), **kw)
+            fig.supylabel("Porendurchmesser [nm]", fontsize=10)
+        else:
+            ax_bot.set_ylim(bottom=0)
+            ax_bot.set_ylabel("Porendurchmesser [nm]")
+        handles = [Line2D([], [], color=color, mfc=color, mec=color, marker=marker, ls="none", ms=6, label=name)
+                   for name, color, marker, _ in METHOD_STYLE.values()]
+        axes[0].legend(handles=handles, fontsize=7.5, loc="upper right")
+        save_figure(fig, result / "Porengroesse_Vergleich")
+    return stats
+
+
+def short_field(bilder):
+    """'20mg_100nm_80kx_005.tif + 20mg_100nm_80kx_006.tif' -> '80kx_005/006'."""
+    names = [re.sub(r"^\d+mg_\d+nm_", "", Path(n.strip()).stem) for n in bilder.split("+")]
+    if len(names) > 1 and all(n.rsplit("_", 1)[0] == names[0].rsplit("_", 1)[0] for n in names):
+        return names[0] + "/" + "/".join(n.rsplit("_", 1)[1] for n in names[1:])
+    return " + ".join(names)
+
+
+def plot_threshold_spread(fields, result):
+    """Per measurement (field): pore size at the loose and the restrictive threshold, both methods.
+
+    Top: one panel per case, each field as a vertical bar from restrictive (▼) to loose (▲)
+    value, HyPoPy black and local thickness grey; the mean (reported value) as a tick.
+    Bottom: relative spread (loose - restrictive) / mean in % per field.
+    """
+    data = fields[fields.QC == "ok"].copy()
+    cases = [c for c in CASE_LABELS if c in set(data.Gruppe)] + sorted(set(data.Gruppe) - set(CASE_LABELS))
+    methods = {"d": ("HyPoPy", "black", -0.12), "lt": ("Local Thickness", "0.55", +0.12)}
+    rows = []
+    for _, f in data.iterrows():
+        row = {"Fall": CASE_LABELS.get(f.Gruppe, f.Gruppe).replace("\n", " "), "Messung": short_field(f.Bilder),
+               "Bilder": f.Bilder}
+        for key, (name, _, _) in methods.items():
+            lo, hi, mean = f[f"{key}_restriktiv_nm"], f[f"{key}_lose_nm"], f[f"{key}_nm"]
+            row.update({f"{name} restriktiv [nm]": lo, f"{name} lose [nm]": hi, f"{name} Mittel [nm]": mean,
+                        f"{name} Differenz [nm]": hi - lo, f"{name} Differenz [% vom Mittel]": 100 * (hi - lo) / mean})
+        rows.append(row)
+    table = pd.DataFrame(rows)
+    table.to_csv(result / "Schwellen_Spannweite.csv", index=False, encoding="utf-8-sig")
+
+    with mpl.rc_context({**STYLE, "axes.linewidth": AXIS_LW}):
+        fig = Figure(figsize=(7.15, 5.6), layout="constrained")
+        FigureCanvasAgg(fig)
+        counts = [max(1, (data.Gruppe == c).sum()) for c in cases]
+        grid = fig.add_gridspec(2, len(cases), width_ratios=counts, height_ratios=[1.25, 1])
+        top_axes = [fig.add_subplot(grid[0, i]) for i in range(len(cases))]
+        ax_rel = fig.add_subplot(grid[1, :])
+        position, ticks, labels, bounds = 0, [], [], []
+        for ax, case in zip(top_axes, cases):
+            part = data[data.Gruppe == case].sort_values("Bilder")
+            start = position
+            for j, (_, f) in enumerate(part.iterrows()):
+                for key, (name, color, offset) in methods.items():
+                    lo, hi, mean = f[f"{key}_restriktiv_nm"], f[f"{key}_lose_nm"], f[f"{key}_nm"]
+                    ax.plot([j + offset] * 2, [lo, hi], color=color, lw=1.2, zorder=2)
+                    ax.plot(j + offset, hi, marker="^", color=color, ms=4, ls="none", zorder=3)
+                    ax.plot(j + offset, lo, marker="v", color=color, ms=4, ls="none", zorder=3)
+                    ax.plot(j + offset, mean, marker="_", color=color, ms=7, mew=1.2, ls="none", zorder=3)
+                    ax_rel.plot(position + offset, 100 * (hi - lo) / mean, marker="o" if key == "d" else "D",
+                                color=color, ms=4, ls="none")
+                ticks.append(position); labels.append(short_field(f.Bilder))
+                position += 1
+            bounds.append((start, position - 1))
+            ax.set_xticks(range(len(part)), [short_field(b) for b in part.Bilder], rotation=90, fontsize=6)
+            ax.set_xlim(-0.6, len(part) - 0.4)
+            ax.set_ylim(bottom=0)
+            ax.set_title(CASE_LABELS.get(case, case).replace("\n", " "), fontsize=8)
+            ax.minorticks_off()
+            ax.tick_params(which="major", width=AXIS_LW, length=3, labelsize=7)
+            ax.tick_params(axis="x", top=False)
+        top_axes[0].set_ylabel("Porendurchmesser [nm]")
+        for start, end in bounds[:-1]:
+            ax_rel.axvline(end + 0.5, color="0.75", lw=0.8)
+        for (start, end), case in zip(bounds, cases):
+            ax_rel.text((start + end) / 2, 1.0, CASE_LABELS.get(case, case).replace("\n", " "),
+                        transform=ax_rel.get_xaxis_transform(), ha="center", va="bottom", fontsize=7)
+        ax_rel.set_xticks(ticks, labels, rotation=90, fontsize=6)
+        ax_rel.set_xlim(-0.6, position - 0.4)
+        ax_rel.set_ylim(bottom=0)
+        ax_rel.set_ylabel("(lose − restriktiv) / Mittel [%]")
+        ax_rel.minorticks_off()
+        ax_rel.tick_params(which="major", width=AXIS_LW, length=3, labelsize=7)
+        ax_rel.tick_params(axis="x", top=False)
+        handles = [Line2D([], [], color=c, lw=1.2, label=n) for n, c, _ in methods.values()]
+        handles += [Line2D([], [], color="0.3", marker="^", ls="none", ms=4, label="lose Schwelle"),
+                    Line2D([], [], color="0.3", marker="v", ls="none", ms=4, label="restriktive Schwelle"),
+                    Line2D([], [], color="0.3", marker="_", ls="none", ms=7, mew=1.2, label="Mittel (berichteter Wert)")]
+        fig.legend(handles=handles, loc="outside upper center", ncol=5, fontsize=6.5, frameon=False)
+        save_figure(fig, result / "Schwellen_Spannweite")
+    return table
+
+
+def plot_duplicates(table, result):
+    """Individual images of every duplicate group (same region imaged repeatedly), both methods.
+
+    Each image: bar from restrictive to loose value, mean as marker (HyPoPy black, local thickness
+    grey); the dashed line is the group value used in the overall view (mean of usable images).
+    """
+    counts = table.groupby("Feld").Bild.transform("size")
+    dup = table[counts > 1].copy()
+    if dup.empty:
+        return None
+    dup["Messung"] = dup.Bild.map(lambda n: re.sub(r"^\d+mg_\d+nm_", "", Path(n).stem))
+    cols = ["Feld", "Gruppe", "Konzentration", "Bild", "pixel_size_nm", "QC", "d_nm", "d_lose_nm",
+            "d_restriktiv_nm", "lt_nm", "lt_lose_nm", "lt_restriktiv_nm"]
+    dup[cols].to_csv(result / "Doppelaufnahmen_Einzelwerte.csv", index=False, encoding="utf-8-sig")
+    groups = list(dup.groupby("Feld", sort=False))
+    groups.sort(key=lambda g: (not g[1].Gruppe.iloc[0].startswith("Lyo"), g[1].Bild.iloc[0]))
+    methods = {"d": ("HyPoPy", "black", -0.12), "lt": ("Local Thickness", "0.55", +0.12)}
+    ncol = min(4, len(groups))
+    nrow = int(np.ceil(len(groups) / ncol))
+    with mpl.rc_context({**STYLE, "axes.linewidth": AXIS_LW}):
+        fig = Figure(figsize=(7.15, 2.6 * nrow + 0.4), layout="constrained")
+        FigureCanvasAgg(fig)
+        axes = np.atleast_1d(fig.subplots(nrow, ncol, squeeze=False)).ravel()
+        for ax, (_, part) in zip(axes, groups):
+            part = part.sort_values("pixel_size_nm", ascending=False)
+            ok = part.QC == "ok"
+            for j, (_, r) in enumerate(part.iterrows()):
+                for key, (name, color, offset) in methods.items():
+                    lo, hi, mean = r[f"{key}_restriktiv_nm"], r[f"{key}_lose_nm"], r[f"{key}_nm"]
+                    face = color if r.QC == "ok" else "none"
+                    ax.plot([j + offset] * 2, sorted((lo, hi)), color=color, lw=1.1)
+                    ax.plot(j + offset, mean, marker="o" if key == "d" else "D", ms=4.5, color=color,
+                            mfc=face, ls="none")
+            for key, (name, color, _) in methods.items():
+                base = part[ok] if ok.any() else part
+                ax.axhline(base[f"{key}_nm"].mean(), color=color, lw=0.8, ls="--")
+            ax.set_xticks(range(len(part)), [f"{m}\n{p:.2g} nm/px" for m, p in zip(part.Messung, part.pixel_size_nm)],
+                          rotation=90, fontsize=6)
+            ax.set_xlim(-0.6, len(part) - 0.4)
+            ax.set_ylim(bottom=0)
+            ax.set_title(CASE_LABELS.get(part.Gruppe.iloc[0] + " " + part.Konzentration.iloc[0],
+                                         part.Gruppe.iloc[0]).replace("\n", " "), fontsize=7.5)
+            ax.minorticks_off()
+            ax.tick_params(which="major", width=AXIS_LW, length=3, labelsize=6.5)
+            ax.tick_params(axis="x", top=False)
+        for ax in axes[len(groups):]:
+            ax.set_visible(False)
+        for row in range(nrow):
+            axes[row * ncol].set_ylabel("Porendurchmesser [nm]", fontsize=8)
+        handles = [Line2D([], [], color=c, marker="o" if k == "d" else "D", ms=4.5, lw=1.1, label=n)
+                   for k, (n, c, _) in methods.items()]
+        handles += [Line2D([], [], color="0.3", ls="--", lw=0.8, label="Wert in der Gesamtschau"),
+                    Line2D([], [], color="0.3", marker="o", mfc="none", ls="none", ms=4.5, label="nicht belastbar")]
+        fig.legend(handles=handles, loc="outside upper center", ncol=4, fontsize=6.5, frameon=False)
+        save_figure(fig, result / "Doppelaufnahmen_Einzelwerte")
+    return dup
+
+
 def main(result, source):
     result, source = Path(result), Path(source)
     table = pd.read_csv(result / "Zusammenfassung_unthresholded.csv", keep_default_na=True)
@@ -160,10 +423,14 @@ def main(result, source):
     for suffix in ("", "_lose", "_restriktiv"):
         table[f"lt{suffix}_nm"] = table[f"lt_mean{suffix}_nm"] if f"lt_mean{suffix}_nm" in table else np.nan
     table["lt_median_nm"] = table["lt_median_nm"] if "lt_median_nm" in table else np.nan
-    fields = (table.groupby("Feld")
+    # Within a field, only usable images are averaged; a field is usable if at least one image is.
+    has_ok = table.groupby("Feld").QC.transform(lambda q: (q == "ok").any())
+    used = table[(table.QC == "ok") | ~has_ok]
+    plot_duplicates(table, result)
+    fields = (used.groupby("Feld")
               .agg(Batch=("Gruppe", "first"), Konzentration=("Konzentration", "first"), QC=("QC", "first"),
                    Bilder=("Bild", lambda s: " + ".join(Path(n).name for n in s)),
-                   pixel_size_nm=("pixel_size_nm", "first"),
+                   pixel_size_nm=("pixel_size_nm", "mean"),
                    **{c: (c, "mean") for c in ("d_nm", "d_lose_nm", "d_restriktiv_nm",
                                               "lt_nm", "lt_lose_nm", "lt_restriktiv_nm", "lt_median_nm")},
                    Porositaet=("porosity_percent", "mean"), n_scans=("Bild", "size"))
@@ -177,9 +444,10 @@ def main(result, source):
                     LT_Median_nm=("lt_nm", "median"), LT_Min_nm=("lt_nm", "min"), LT_Max_nm=("lt_nm", "max"),
                     Pixel_nm_min=("pixel_size_nm", "min"), Pixel_nm_max=("pixel_size_nm", "max")))
     summary.to_csv(result / "Porengroesse_pro_Gruppe.csv", encoding="utf-8-sig")
-    for key, (prefix, _, _) in METHODS.items():
-        if np.isfinite(fields[f"{prefix}_nm"]).any():
-            plot_method(fields, groups, key, result)
+    # Only the linear comparison figure is produced (plot_method kept for optional use).
+    if np.isfinite(fields["lt_nm"]).any():
+        plot_comparison(fields, result)
+        plot_threshold_spread(fields, result)
     pd.set_option("display.width", 250)
     print(fields.round(2).to_string(index=False))
     print(summary.round(2).to_string())

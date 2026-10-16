@@ -4,11 +4,15 @@ For each image the user sets the loose and the restrictive threshold (same
 meaning as UI2's ThresholdDialog: low = "zu lose", high = "zu restriktiv"),
 the pore polarity and whether the image is usable ("belastbar"). The preview
 shows the prepared image (grayscale, FEI data bar removed) either as a whole or
-as a 1:1 crop from the centre, with the pore masks overlaid:
-  blue   = pore at both thresholds (restrictive mask)
-  yellow = pore only at the loose threshold
+as a 1:1 crop from the centre, with the pore outlines (default) or filled masks:
+  yellow = loose threshold, blue = restrictive threshold
+Optional preprocessing per image (preprocessing.py), applied before the
+thresholds and stored with them, in this order: Gaussian blur (Weichzeichner),
+unsharp-mask sharpening (Schärfen), rolling-ball background subtraction for a
+light (white) background, contrast filter (CLAHE). Thresholds refer to the preprocessed image. Entries
+stored with an earlier preprocessing order are shown again for review.
 Every decision is written immediately to a CSV file, so the work can be
-interrupted and resumed. The pipeline uses only these stored thresholds.
+interrupted and resumed. The pipeline uses only these stored settings.
 
 Run: .venv\\Scripts\\python.exe software\\manual_thresholds.py SOURCE_FOLDER [--store FILE] [--all]
 """
@@ -24,10 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 import pandas as pd
 from PIL import Image, ImageTk
+from scipy import ndimage as ndi
 from skimage.filters import threshold_otsu
 from hypopy_publication.calibration import read_calibration
 from hypopy_publication.results_path import DEFAULT_RESULTS_ROOT
 from batch_unthresholded import prepare, discover, LOOSE_RATIO, STRICT_RATIO
+import preprocessing
 
 DEFAULT_SOURCE = Path(r"E:\Daten Promotion Sicherung\SEM\Auswertungsbilder")
 STATUS_OK, STATUS_BAD = "belastbar", "nicht belastbar"
@@ -47,8 +53,18 @@ def resolve_source(source=None):
     if not chosen:
         sys.exit("Kein Ordner gewählt.")
     return Path(chosen)
-COLUMNS = ["Bild", "low", "high", "pores_bright", "Status", "Grund", "Bearbeitet"]
+
+
+COLUMNS = ["Bild", "low", "high", "pores_bright", "blur_sigma_px", "sharpen_amount", "rolling_ball_px",
+           "contrast_clip", "vv_reihenfolge", "Status", "Grund", "Bearbeitet"]
 VIEW_W, VIEW_H = 960, 640
+LOOSE_COLOR = np.array([1.0, 0.85, 0.0])    # yellow
+STRICT_COLOR = np.array([0.0, 0.55, 1.0])   # blue
+
+
+def contour(mask):
+    """Inner 1-px boundary of a binary mask."""
+    return mask & ~ndi.binary_erosion(mask, border_value=1)
 
 
 def default_store(source):
@@ -56,21 +72,27 @@ def default_store(source):
 
 
 def load(store):
-    """{relative image path: {low, high, pores_bright, Status, Grund, Bearbeitet}}"""
+    """{relative image path: {low, high, pores_bright, preprocessing..., Status, Grund, Bearbeitet}}
+    Files from before the preprocessing option load with all preprocessing off."""
     store = Path(store)
     if not store.exists():
         return {}
-    table = pd.read_csv(store, dtype={"Grund": str}, keep_default_na=False)
+    table = pd.read_csv(store, dtype={"Grund": str, "vv_reihenfolge": str}, keep_default_na=False)
+    if "vv_reihenfolge" not in table:
+        table["vv_reihenfolge"] = ""
     return {row.Bild: {"low": float(row.low), "high": float(row.high),
                        "pores_bright": str(row.pores_bright).lower() == "true",
+                       **preprocessing.params_from(row._asdict()), "vv_reihenfolge": row.vv_reihenfolge,
                        "Status": row.Status, "Grund": row.Grund, "Bearbeitet": row.Bearbeitet}
             for row in table.itertuples()}
 
 
 def save(store, entries):
+    """Write entries; entries of images not in `entries` (moved, removed) are kept unchanged."""
     store = Path(store)
     store.parent.mkdir(parents=True, exist_ok=True)
-    rows = [{"Bild": name, **values} for name, values in sorted(entries.items())]
+    merged = {**load(store), **entries}
+    rows = [{"Bild": name, **values} for name, values in sorted(merged.items())]
     pd.DataFrame(rows, columns=COLUMNS).to_csv(store, index=False, encoding="utf-8-sig")
 
 
@@ -91,8 +113,14 @@ class ThresholdTool(tk.Tk):
         self.bright = tk.BooleanVar(value=False)
         self.status = tk.StringVar(value=STATUS_OK)
         self.reason = tk.StringVar()
+        self.rolling_ball = tk.DoubleVar(value=0.0)
+        self.blur = tk.DoubleVar(value=0.0)
+        self.sharpen = tk.DoubleVar(value=0.0)
+        self.contrast = tk.DoubleVar(value=0.0)
+        self._pending = None
         self.view = tk.StringVar(value="gesamt")
         self.show_mask = tk.BooleanVar(value=True)
+        self.mask_style = tk.StringVar(value="konturen")
         self._build()
         self.protocol("WM_DELETE_WINDOW", self.finish)
         self.load_image()
@@ -116,12 +144,31 @@ class ThresholdTool(tk.Tk):
                         command=self.render).pack(side="left")
         ttk.Radiobutton(views, text="Ausschnitt 1:1 (Bildmitte)", variable=self.view, value="crop",
                         command=self.render).pack(side="left", padx=10)
-        ttk.Checkbutton(views, text="Masken einblenden (blau: restriktiv, gelb: nur lose)",
-                        variable=self.show_mask, command=self.render).pack(side="left", padx=10)
+        ttk.Checkbutton(views, text="Poren einblenden (gelb: lose, blau: restriktiv):",
+                        variable=self.show_mask, command=self.render).pack(side="left", padx=(10, 4))
+        ttk.Radiobutton(views, text="Konturen", variable=self.mask_style, value="konturen",
+                        command=self.render).pack(side="left")
+        ttk.Radiobutton(views, text="Flächen", variable=self.mask_style, value="flaechen",
+                        command=self.render).pack(side="left", padx=6)
         ttk.Radiobutton(views, text="Poren dunkel", variable=self.bright, value=False,
                         command=self.render).pack(side="right")
         ttk.Radiobutton(views, text="Poren hell", variable=self.bright, value=True,
                         command=self.render).pack(side="right", padx=10)
+        pre = ttk.LabelFrame(self, text="Vorverarbeitung (vor den Schwellen; 0 = aus)")
+        pre.pack(fill="x", padx=10, pady=(4, 0))
+        for column, (text, var, top, res) in enumerate((
+                ("1. Weichzeichner σ [px]", self.blur, 10, 0.1),
+                ("2. Schärfen (Stärke)", self.sharpen, 5, 0.1),
+                ("3. Rolling Ball Radius [px] (weißer Hintergrund)", self.rolling_ball, 300, 1),
+                ("4. Kontrast (CLAHE, Clip-Limit)", self.contrast, 0.1, 0.002))):
+            box = ttk.Frame(pre)
+            box.grid(row=0, column=column, sticky="ew", padx=6)
+            pre.columnconfigure(column, weight=1)
+            ttk.Label(box, text=text).pack(anchor="w")
+            tk.Scale(box, variable=var, from_=0, to=top, resolution=res, orient="horizontal", length=200,
+                     command=lambda _=None: self.schedule_preprocess()).pack(fill="x")
+        self.pre_info = ttk.Label(pre)
+        self.pre_info.grid(row=1, column=0, columnspan=4, sticky="w", padx=6)
         sliders = ttk.Frame(self)
         sliders.pack(fill="x", padx=10, pady=4)
         sliders.columnconfigure(1, weight=1)
@@ -152,38 +199,72 @@ class ThresholdTool(tk.Tk):
     def load_image(self):
         name = self.names[self.index]
         path = self.source / name
-        self.image, _ = prepare(path)
+        self.raw, _ = prepare(path)
         scale, _ = read_calibration(path)
-        lo, hi = float(self.image.min()), float(self.image.max())
-        for s in self.scales:
-            s.configure(from_=lo, to=hi, resolution=1 if hi - lo > 255 else 0.5)
-        # Display arrays: whole image scaled to the view, and a 1:1 centre crop.
-        h, w = self.image.shape
-        factor = min(VIEW_W / w, VIEW_H / h, 1.0)
-        full = Image.fromarray(self.image.astype(np.float32)).resize(
-            (int(w * factor), int(h * factor)), Image.BILINEAR)
-        self.full = np.array(full)
-        ch, cw = min(h, VIEW_H), min(w, VIEW_W)
-        self.crop = self.image[(h - ch) // 2:(h - ch) // 2 + ch, (w - cw) // 2:(w - cw) // 2 + cw].astype(np.float32)
-        p1, p99 = np.percentile(self.image, [1, 99])
-        self.display_range = (float(p1), float(max(p99, p1 + 1)))
+        self.pixel_nm = scale[0] * 1000 if scale else None
         entry = self.entries.get(name)
+        params = preprocessing.params_from(entry or {})
+        self.rolling_ball.set(params["rolling_ball_px"])
+        self.blur.set(params["blur_sigma_px"])
+        self.sharpen.set(params["sharpen_amount"])
+        self.contrast.set(params["contrast_clip"])
+        self.preprocess(render=False)
         if entry:
             self.low.set(entry["low"]); self.high.set(entry["high"])
             self.bright.set(entry["pores_bright"]); self.status.set(entry["Status"]); self.reason.set(entry["Grund"])
             origin = f"gespeichert am {entry['Bearbeitet']}"
+            if preprocessing.needs_review(entry):
+                origin += " – ⚠ VORVERARBEITUNG JETZT IN NEUER REIHENFOLGE: Schwellen prüfen"
         else:
             low, high = proposal(self.image)
             self.low.set(low); self.high.set(high); self.bright.set(False)
             qc = self.prefill_qc.get(Path(name).name)
             self.status.set(STATUS_BAD if qc else STATUS_OK); self.reason.set(qc or "")
             origin = "Vorschlag (Otsu-Regel), noch nicht bestätigt"
-        done = sum(n in self.entries for n in self.names)
+        done = sum(n in self.entries and not preprocessing.needs_review(self.entries[n]) for n in self.names)
         self.header.configure(text=f"Bild {self.index + 1}/{len(self.names)}:  {name}")
         pixel = f"{scale[0] * 1000:.3g} nm/px" if scale else "keine Kalibrierung"
         self.subheader.configure(text=f"{pixel}  |  {self.image.shape[1]}×{self.image.shape[0]} px  |  "
                                       f"Werte {origin}  |  bestätigt: {done}/{len(self.names)}")
         self.render()
+
+    def params(self):
+        return {"rolling_ball_px": float(self.rolling_ball.get()), "blur_sigma_px": float(self.blur.get()),
+                "sharpen_amount": float(self.sharpen.get()), "contrast_clip": float(self.contrast.get())}
+
+    def schedule_preprocess(self):
+        """Debounce slider movements; recompute 250 ms after the last change."""
+        if self._pending:
+            self.after_cancel(self._pending)
+        self._pending = self.after(250, self.preprocess)
+
+    def preprocess(self, render=True):
+        self._pending = None
+        params = self.params()
+        self.image = preprocessing.apply(self.raw, **params)
+        lo, hi = float(self.image.min()), float(self.image.max())
+        for s in self.scales:
+            s.configure(from_=lo, to=hi, resolution=1 if hi - lo > 255 else 0.5)
+        # Display arrays: whole image scaled to the view, and a 1:1 centre crop.
+        h, w = self.image.shape
+        factor = min(VIEW_W / w, VIEW_H / h, 1.0)
+        self.full = np.array(Image.fromarray(self.image).resize((int(w * factor), int(h * factor)), Image.BILINEAR))
+        ch, cw = min(h, VIEW_H), min(w, VIEW_W)
+        self.crop = self.image[(h - ch) // 2:(h - ch) // 2 + ch, (w - cw) // 2:(w - cw) // 2 + cw]
+        p1, p99 = np.percentile(self.image, [1, 99])
+        self.display_range = (float(p1), float(max(p99, p1 + 1)))
+        radius = params["rolling_ball_px"]
+        if not radius:
+            ball = "Rolling Ball aus"
+        elif self.pixel_nm:
+            ball = f"Rolling Ball {radius:.0f} px = {radius * self.pixel_nm:.4g} nm"
+        else:
+            ball = f"Rolling Ball {radius:.0f} px"
+        state = "aktiv" if preprocessing.is_active(params) else "aus (Originalbild)"
+        self.pre_info.configure(text=f"Vorverarbeitung {state}   |   {ball}   |   Schwellen beziehen sich auf das "
+                                     "vorverarbeitete Bild – nach Änderungen Schwellen prüfen")
+        if render:
+            self.render()
 
     def masks(self, array):
         low, high = self.low.get(), self.high.get()
@@ -198,9 +279,14 @@ class ThresholdTool(tk.Tk):
         rgb = np.stack([gray] * 3, -1)
         if self.show_mask.get():
             loose, strict = self.masks(array)
-            rgb[strict] = 0.5 * rgb[strict] + 0.5 * np.array([0.0, 0.45, 1.0])
-            only_loose = loose & ~strict
-            rgb[only_loose] = 0.5 * rgb[only_loose] + 0.5 * np.array([1.0, 0.85, 0.0])
+            if self.mask_style.get() == "konturen":
+                # 1-px outlines only, the image stays visible: yellow = loose, blue = restrictive
+                rgb[contour(loose)] = LOOSE_COLOR
+                rgb[contour(strict)] = STRICT_COLOR
+            else:
+                rgb[strict] = 0.5 * rgb[strict] + 0.5 * STRICT_COLOR
+                only_loose = loose & ~strict
+                rgb[only_loose] = 0.5 * rgb[only_loose] + 0.5 * LOOSE_COLOR
         self.photo = ImageTk.PhotoImage(Image.fromarray((rgb * 255).astype(np.uint8)))
         self.canvas.configure(image=self.photo)
         loose, strict = self.masks(self.image)
@@ -216,7 +302,7 @@ class ThresholdTool(tk.Tk):
             return False
         self.entries[self.names[self.index]] = {
             "low": self.low.get(), "high": self.high.get(), "pores_bright": self.bright.get(),
-            "Status": self.status.get(), "Grund": self.reason.get().strip(),
+            **self.params(), "vv_reihenfolge": preprocessing.ORDER, "Status": self.status.get(), "Grund": self.reason.get().strip(),
             "Bearbeitet": datetime.now().strftime("%Y-%m-%d %H:%M")}
         save(self.store, self.entries)
         return True
@@ -232,7 +318,8 @@ class ThresholdTool(tk.Tk):
             return
         new = self.index + delta
         if new >= len(self.names):
-            missing = [n for n in self.names if n not in self.entries]
+            missing = [n for n in self.names
+                       if n not in self.entries or preprocessing.needs_review(self.entries[n])]
             if not missing:
                 messagebox.showinfo("Fertig", "Alle Bilder haben bestätigte Schwellen.", parent=self)
                 self.destroy()
@@ -251,14 +338,34 @@ class ThresholdTool(tk.Tk):
         self.destroy()
 
 
+def matched(store, names):
+    """Stored entries for the current images: by relative path, else by unique file name
+    (so thresholds survive moving an image into another folder)."""
+    stored = load(store)
+    by_file = {}
+    for key, entry in stored.items():
+        by_file.setdefault(Path(key).name, []).append(entry)
+    out = {}
+    for n in names:
+        if n in stored:
+            out[n] = stored[n]
+        elif len(by_file.get(Path(n).name, [])) == 1:
+            out[n] = dict(by_file[Path(n).name][0])
+    return out
+
+
 def edit(source, store=None, edit_all=False, prefill_qc=None):
     """Open the tool for images without stored thresholds (or all); return the stored entries."""
     source = Path(source)
     store = Path(store) if store else default_store(source)
     images = discover(source)
     names = [name for name, (group, _) in images.items() if group]  # calibrated images only
-    entries = {n: e for n, e in load(store).items() if n in names}
-    missing = [n for n in names if n not in entries]
+    entries = matched(store, names)
+    review = [n for n in names if n in entries and preprocessing.needs_review(entries[n])]
+    if review:
+        print(f"{len(review)} Bilder wurden mit der alten Vorverarbeitungs-Reihenfolge eingestellt "
+              "und werden zur Prüfung erneut angezeigt.", flush=True)
+    missing = [n for n in names if n not in entries or n in review]
     if not names:
         sys.exit(f"Keine kalibrierten TIFFs in {source}")
     if edit_all or missing:
@@ -269,7 +376,8 @@ def edit(source, store=None, edit_all=False, prefill_qc=None):
     else:
         print(f"Alle {len(names)} Bilder haben bereits Schwellen ({store}). "
               "Mit --all bzw. --edit-thresholds erneut bearbeiten.", flush=True)
-        entries = {n: e for n, e in load(store).items() if n in names}
+    # Only confirmed entries of the current images are used for the analysis.
+    entries = {n: e for n, e in matched(store, names).items() if not preprocessing.needs_review(e)}
     return entries, store
 
 

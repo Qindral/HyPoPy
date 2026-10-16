@@ -40,6 +40,7 @@ import Analysis_neu
 from hypopy_publication.results_path import DEFAULT_RESULTS_ROOT
 from hypopy_publication.calibration import read_calibration
 import local_thickness as lt
+import preprocessing
 
 extract_scale_info = Analysis_neu.extract_scale_info
 
@@ -92,15 +93,29 @@ class _PreparedImages:
         return getattr(Image, name)
 
 
+IGNORED_FOLDERS = {"obsolete"}
+
+
 def discover(folder):
-    """Every TIFF below folder; group = first subfolder. Uncalibrated files are skipped."""
+    """Every TIFF below folder; group = first subfolder. Uncalibrated files are skipped.
+    Folders named "obsolete" or starting with "_" (repeated exposures, zooms kept for
+    reference) stay on disk but are ignored by the analysis."""
     images = {}
     for path in sorted(Path(folder).rglob("*.tif*")):
         relative = path.relative_to(folder)
+        if any(part.startswith("_") or part.lower() in IGNORED_FOLDERS for part in relative.parts[:-1]):
+            continue
         group = relative.parts[0] if len(relative.parts) > 1 else "Ordner"
         scale, _ = read_calibration(path)
         images[str(relative)] = (group, "") if scale else (None, "keine Kalibrierung (abgeleitete Datei?)")
     return images
+
+
+def prepare_processed(path, row):
+    """Prepared image with the preprocessing recorded in a summary row (none for older runs)."""
+    image, _ = prepare(path)
+    params = preprocessing.params_from(row)
+    return preprocessing.apply(image, **params) if preprocessing.is_active(params) else image
 
 
 def pore_mask(image, threshold, bright):
@@ -126,13 +141,21 @@ def add_local_thickness(result, source):
     table = pd.read_csv(summary_csv)
     for i, row in table[table.Gruppe != "ausgeschlossen"].iterrows():
         path = source / row.Bild
-        image, _ = prepare(path)
+        image = prepare_processed(path, row)
         (px_um, _), _ = read_calibration(path)
         bright = bool(row.pores_bright) if "pores_bright" in row and pd.notna(row.pores_bright) else PORES_BRIGHT
         for key, value in local_thickness_columns(image, row.low, row.high, bright, px_um).items():
             table.loc[i, key] = value
         print(f"Local Thickness: {row.Bild}", flush=True)
     table.to_csv(summary_csv, index=False, encoding="utf-8-sig")
+
+
+def latest_result(prefix="Porenanalyse_", root=DEFAULT_RESULTS_ROOT):
+    """Newest result folder (timestamp at the end of its name) that has a summary table."""
+    runs = [p for p in Path(root).glob(f"{prefix}*") if (p / "Zusammenfassung_unthresholded.csv").exists()]
+    if not runs:
+        raise FileNotFoundError(f"Kein Ergebnisordner {prefix}* mit Zusammenfassung_unthresholded.csv in {root}")
+    return max(runs, key=lambda p: p.name[-15:])
 
 
 def main(source=SOURCE, images=IMAGES, prefix="Unthresholded_Batch", thresholds=None):
@@ -151,6 +174,11 @@ def main(source=SOURCE, images=IMAGES, prefix="Unthresholded_Batch", thresholds=
         row = {"Bild": name, "Gruppe": group or "ausgeschlossen", "Hinweis": note}
         if group:
             image, crop = prepare(path)
+            if thresholds is not None:
+                # Preprocessing stored with the thresholds; thresholds refer to the processed image.
+                params = preprocessing.params_from(thresholds[name])
+                image = preprocessing.apply(image, **params) if preprocessing.is_active(params) else image
+                row.update(**params, vv_reihenfolge=preprocessing.ORDER if preprocessing.is_active(params) else "")
             otsu = float(threshold_otsu(image.astype(float)))
             if thresholds is not None:
                 t = thresholds[name]

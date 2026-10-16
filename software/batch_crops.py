@@ -1,15 +1,21 @@
-"""Detail crop per image of a batch_unthresholded.py run: SEM | EDM | local thickness.
+"""Two segmented cutouts per image of a batch_unthresholded.py run.
 
-Shown is the central third of the analysed field at the midpoint threshold
-((low + high) / 2), on the same cleaned mask HyPoPy computes its EDM on:
-  * EDM: 2 x distance of each pore pixel to the nearest wall; HyPoPy's average
-    pore is 6 x the mean distance over all pore pixels (no watershed)
-  * Local thickness (maximal inscribed sphere): diameter of the largest disk in
-    the pore space that contains the pixel
-Both maps share one colour scale (diameter). The reported values in the title
-are the image results (mean of loose and restrictive threshold).
+For every analysed image: the central third of the analysed field, original SEM
+image with the pore segmentation overlaid, once at threshold 1 (loose, "low")
+and once at threshold 2 (restrictive, "high"), each with a calibrated scale bar.
+The segmentation is the cleaned binary pore mask on which both pore-size
+methods (HyPoPy EDM and local thickness) are computed; no watershed.
 
-Run: .venv\\Scripts\\python.exe software\\batch_crops.py RESULT_FOLDER SOURCE_FOLDER
+Output: RESULT/Ausschnitte_Segmentierung/<Gruppe>/<Bild>_Schwelle1_lose.(png|pdf|svg)
+                                                  <Bild>_Schwelle2_restriktiv.(png|pdf|svg)
+
+examples() additionally writes, for the cases in ZOOMS (CPT 20 mg), a three-step zoom-in
+(same sample position at increasing magnification, last panel cut to 400 x 400 nm):
+        RESULT/Beispiele/<Fall>/<Fall>_5_Zoom.(png|pdf|svg)
+
+Run: start the file directly (VS Code "Run", double-click) -> newest Porenanalyse_* result folder
+     and the default image folder (manual_thresholds.DEFAULT_SOURCE);
+     or .venv\\Scripts\\python.exe software\\batch_crops.py RESULT_FOLDER SOURCE_FOLDER
 """
 from pathlib import Path
 import sys
@@ -19,90 +25,308 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np
 import pandas as pd
 import matplotlib as mpl
+import matplotlib.patches  # noqa: F401  (mpl.patches.Circle)
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_agg import FigureCanvasAgg
-from scipy import ndimage as ndi
+from skimage.segmentation import find_boundaries
 from hypopy_publication.plotting import STYLE, save_figure
 from hypopy_publication.calibration import read_calibration
-from batch_unthresholded import prepare, pore_mask, PORES_BRIGHT
+from batch_unthresholded import prepare, prepare_processed, pore_mask, PORES_BRIGHT
 from batch_figure import EXCLUDE, concentration
-import local_thickness as lt
+
+PORE_COLOR = np.array([0.0, 0.70, 1.0])   # pore fill (cyan)
+EDGE_COLOR = np.array([1.0, 0.85, 0.0])   # pore outline (yellow)
+# Analysis_neu globally switches on constrained layout and tight bounding boxes (white margin);
+# borderless images need both off.
+NO_LAYOUT = {"figure.constrained_layout.use": False, "savefig.bbox": "standard"}
 
 
-def scale_bar(ax, width_px, px_um):
+def scale_bar(ax, width_px, height_px, px_um, fontsize=8):
+    """Calibrated bar (about 1/4 of the width) with its label, both on one dark background box."""
+    from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
     target = width_px * px_um * 0.25
     power = 10 ** np.floor(np.log10(target))
     bar = max(v * power for v in (1, 2, 5) if v * power <= target)
-    x1, y = width_px * 0.96, ax.get_ylim()[0] * 0.93
-    ax.plot([x1 - bar / px_um, x1], [y, y], color="white", lw=3, solid_capstyle="butt")
-    ax.text(x1 - bar / px_um / 2, y * 0.97, f"{bar * 1000:g} nm" if bar < 1 else f"{bar:g} µm",
-            color="white", ha="center", va="bottom", fontsize=7,
-            bbox={"facecolor": "black", "alpha": 0.55, "edgecolor": "none", "pad": 1})
+    box = AnchoredSizeBar(ax.transData, bar / px_um, f"{bar * 1000:g} nm" if bar < 1 else f"{bar:g} µm",
+                          "lower right", pad=0.35, borderpad=0.6, sep=3, color="white", frameon=True,
+                          label_top=True, size_vertical=height_px * 0.012, fontproperties={"size": fontsize})
+    box.patch.set(facecolor="black", alpha=0.6, edgecolor="none")
+    ax.add_artist(box)
 
 
-def fmt(nm):
-    return f"{nm / 1000:.1f} µm".replace(".", ",") if nm >= 1000 else f"{nm:.0f} nm"
+def segmentation_overlay(gray, mask):
+    rgb = np.stack([gray] * 3, -1)
+    rgb[mask] = 0.55 * rgb[mask] + 0.45 * PORE_COLOR
+    rgb[find_boundaries(mask, mode="inner")] = EDGE_COLOR
+    return rgb
 
 
-def fmt_pm(value, spread):
-    if value >= 1000:
-        return f"{value / 1000:.1f} ± {spread / 1000:.1f} µm".replace(".", ",")
-    return f"{value:.0f} ± {spread:.0f} nm"
+EXAMPLE = "20mg_50nm_350kx_011.tif"  # example image shown with both thresholds
+
+# One example per case for examples(): 4 PNGs each.
+EXAMPLES = {"Lyophilisation_20mg": "20mg_50nm_inj_1500x_001.tif",
+            "CPT_20mg": "20mg_50nm_350kx_011.tif",
+            "CPT_42mg": "42mg_50nm_200kx_003.tif"}
+LOOSE_COLOR = np.array([1.0, 0.85, 0.0])    # yellow, as in the threshold window
+STRICT_COLOR = np.array([0.0, 0.55, 1.0])   # blue
+CIRCLE_COLOR = "red"
 
 
-def main(result, source):
+def outline(mask, width):
+    """Inner boundary of a binary mask, `width` pixels thick."""
+    from scipy import ndimage as ndi
+    return mask & ~ndi.binary_erosion(mask, iterations=width, border_value=1)
+
+
+def circle_position(mask, diameter_px):
+    """Pore pixel nearest the centre where a disk of the given diameter fits (else widest pore)."""
+    from scipy import ndimage as ndi
+    edm = ndi.distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
+    h, w = mask.shape
+    yy, xx = np.indices(mask.shape)
+    fits = edm >= 1.2 * diameter_px / 2  # 20 % margin so the circle visibly sits inside the pore
+    if not fits.any():
+        y, x = np.unravel_index(np.argmax(edm), edm.shape)
+        return y, x
+    dist = np.where(fits, (yy - h / 2) ** 2 + (xx - w / 2) ** 2, np.inf)
+    return np.unravel_index(np.argmin(dist), dist.shape)
+
+
+def save_png(rgb, px_um, path, circle=None):
+    """Image only (no title), calibrated scale bar, PNG at 600 dpi."""
+    h, w = rgb.shape[:2]
+    with mpl.rc_context({**STYLE, **NO_LAYOUT}):
+        fig = Figure(figsize=(3.5, 3.5 * h / w), layout="none")  # borderless image, no layout engine
+        FigureCanvasAgg(fig)
+        ax = fig.add_axes([0, 0, 1, 1])
+        ax.imshow(rgb, cmap="gray" if rgb.ndim == 2 else None, vmin=0, vmax=1, interpolation="nearest")
+        ax.set_axis_off()
+        if circle:
+            (y, x), diameter_px = circle
+            ax.add_patch(mpl.patches.Circle((x, y), diameter_px / 2, fill=False, color=CIRCLE_COLOR, lw=1.5))
+        scale_bar(ax, w, h, px_um)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=600)
+
+
+def examples(result, source, examples=EXAMPLES):
+    """Per case: 1 without preprocessing, 2 with preprocessing, 3 + both threshold contours,
+    4 + contours and a circle of the image's HyPoPy pore diameter. PNG only."""
+    result, source = Path(result), Path(source)
+    table = pd.read_csv(result / "Zusammenfassung_unthresholded.csv")
+    out = result / "Beispiele"
+    for case, name in examples.items():
+        row = table[table.Bild.map(lambda n: Path(n).name) == name]
+        if row.empty:
+            print(f"Beispiel {name} nicht in den Ergebnissen – übersprungen", flush=True)
+            continue
+        row = row.iloc[0]
+        path = source / row.Bild
+        raw, _ = prepare(path)
+        processed = prepare_processed(path, row)
+        (px_um, _), _ = read_calibration(path)
+        bright = bool(row.pores_bright) if "pores_bright" in row and pd.notna(row.pores_bright) else PORES_BRIGHT
+        h, w = raw.shape
+        sl = (slice(h // 3, h // 3 + h // 3), slice(w // 3, w // 3 + w // 3))
+
+        def gray(image):
+            crop = image[sl].astype(float)
+            lo, hi = np.percentile(crop, [1, 99])
+            return np.clip((crop - lo) / max(hi - lo, 1e-9), 0, 1)
+
+        g_raw, g_pre = gray(raw), gray(processed)
+        width = max(1, round(g_pre.shape[1] / 400))  # contour thickness relative to crop size
+        rgb = np.stack([g_pre] * 3, -1)
+        rgb[outline(pore_mask(processed, row.low, bright)[sl], width)] = LOOSE_COLOR
+        rgb[outline(pore_mask(processed, row.high, bright)[sl], width)] = STRICT_COLOR
+        diameter_px = row.pore_diameter_um / px_um  # HyPoPy value of this image (mean of both thresholds)
+        mid = pore_mask(processed, (row.low + row.high) / 2.0, bright)[sl]
+        stem = f"{case}_{path.stem}"
+        save_png(g_raw, px_um, out / case / f"{stem}_1_ohne_Vorverarbeitung.png")
+        save_png(g_pre, px_um, out / case / f"{stem}_2_mit_Vorverarbeitung.png")
+        save_png(rgb, px_um, out / case / f"{stem}_3_Konturen.png")
+        save_png(rgb, px_um, out / case / f"{stem}_4_Konturen_Porengroesse.png",
+                 circle=(circle_position(mid, diameter_px), diameter_px))
+        print(f"{case:20s} {name}   HyPoPy-Durchmesser {row.pore_diameter_um * 1000:.1f} nm", flush=True)
+        if case in ZOOMS:
+            zoom_figure(out / case / f"{case}_5_Zoom", **ZOOMS[case])
+    print("Exported:", out)
+    return out
+
+
+# Zoom-in series per case. "series": same sample position (FEI stage X/Y), increasing magnification,
+# same detector (T1), registered to each other; the last panel is cut to ZOOM_FINAL_NM.
+# "overview": optional low-magnification image from another session; it is NOT registered, its
+# marker shows the field of the next panel at true size in the image centre.
+ZOOM_SOURCE = Path(r"E:\Daten Promotion Sicherung\SEM\CPT")
+ZOOMS = {"CPT_20mg": {"source": ZOOM_SOURCE, "overview": "20_0_250x_01.tif",
+                      "series": ("20mg_50nm_20kx_017.tif", "20mg_50nm_80kx_015.tif", "20mg_50nm_350kx_011.tif")}}
+ZOOM_FINAL_NM = 400
+ZOOM_COLOR = "#E41A1C"
+
+
+def locate(low, px_low, high, px_high, fraction=0.35):
+    """Centre of image `high` in pixel coordinates of image `low` (same scene, lower magnification):
+    the central part of `high`, resampled to the pixel size of `low`, is template-matched in `low`."""
+    import cv2
+    f = px_high / px_low
+    small = cv2.resize(high.astype(np.float32), None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+    h, w = small.shape
+    ch, cw = max(8, int(h * fraction)), max(8, int(w * fraction))
+    y0, x0 = (h - ch) // 2, (w - cw) // 2
+    score = cv2.matchTemplate(low.astype(np.float32), small[y0:y0 + ch, x0:x0 + cw], cv2.TM_CCOEFF_NORMED)
+    _, best, _, (x, y) = cv2.minMaxLoc(score)
+    return np.array([y - y0 + h / 2, x - x0 + w / 2]), best
+
+
+def concentric_squares(frames, caps, final, steps=80):
+    """Common centre P and side of every square (all centred on P): square i lies in frame i
+    (y0, x0, y1, x1) and is at most caps[i]; the last one has side `final`. P is searched on a grid
+    over the last frame and maximises the smallest zoom step s[i] / s[i + 1]."""
+    last = frames[-1]
+    best = None
+    for y in np.linspace(last[0], last[2], steps):
+        for x in np.linspace(last[1], last[3], steps):
+            room = [2 * min(y - f[0], x - f[1], f[2] - y, f[3] - x) for f in frames]
+            sides = [min(c, r) for c, r in zip(caps[:-1], room[:-1])] + [final]
+            if room[-1] < final or min(sides) <= 0:
+                continue
+            step = min(a / b for a, b in zip(sides[:-1], sides[1:]))
+            if step > 1 and (best is None or step > best[0]):
+                best = (step, np.array([y, x]), sides)
+    if best is None:
+        raise ValueError("Keine konzentrischen Zoom-Ausschnitte möglich")
+    return best[1], best[2]
+
+
+def magnification(path):
+    """'20kx' / '250x' in the file name -> '20.000×' / '250×'."""
+    token = next(t.lower() for t in Path(path).stem.split("_")
+                 if t.lower().endswith("x") and t.lower().rstrip("x").rstrip("k").isdigit())
+    value = int(token.rstrip("x").rstrip("k")) * (1000 if token.endswith("kx") else 1)
+    return f"{value:,}".replace(",", ".") + "×"
+
+
+def field(um):
+    if um >= 1000:
+        return f"{um / 1000:.1f} mm".replace(".", ",")
+    return f"{um:.1f} µm".replace(".", ",") if um >= 1 else f"{um * 1000:.0f} nm"
+
+
+def zoom_figure(destination, source, series, overview=None, final_nm=ZOOM_FINAL_NM):
+    """Square panels A, B, C, ... in a 2-column grid, each zoom step centred: the red square in a panel
+    is the field of the next panel. Magnifications and fields go into <destination>_Bildunterschrift.txt."""
+    from matplotlib.patches import Rectangle
+    paths = [Path(source) / n for n in ((overview,) if overview else ()) + tuple(series)]
+    if not all(p.exists() for p in paths):
+        print(f"Zoom-Serie übersprungen, Bilder fehlen in {source}", flush=True)
+        return
+    images = [prepare(p)[0].astype(float) for p in paths]
+    px = [read_calibration(p)[0][0] for p in paths]  # µm/px
+    first = 1 if overview else 0  # first registered image; its pixels are the common coordinates
+    # pixel (y, x) of image i corresponds to offset[i] + (y, x) * scale[i] in pixels of image `first`
+    scale = [p / px[first] for p in px]
+    offset = {first: np.zeros(2)}
+    for i in range(first + 1, len(images)):
+        centre, score = locate(images[i - 1], px[i - 1], images[i], px[i])
+        offset[i] = offset[i - 1] + centre * scale[i - 1] - np.array(images[i].shape) / 2 * scale[i]
+        print(f"      {paths[i].name} in {paths[i - 1].name}: Korrelation {score:.2f}", flush=True)
+    chain = range(first, len(images))
+    frames = [np.r_[offset[i], offset[i] + np.array(images[i].shape) * scale[i]] for i in chain]
+    centre, sides = concentric_squares(frames, [min(images[i].shape) * scale[i] for i in chain],
+                                       final_nm / 1000 / px[first])
+    # per panel: top-left (y, x) and side of the cut, in its own pixels
+    cuts = [((centre - offset[i]) / scale[i] - s / scale[i] / 2, s / scale[i]) for i, s in zip(chain, sides)]
+    if overview:
+        side = min(images[0].shape)
+        cuts.insert(0, ((np.array(images[0].shape) - side) / 2, side))
+    fields_um = [s * p for (_, s), p in zip(cuts, px)]
+
+    with mpl.rc_context({**STYLE, **NO_LAYOUT}):  # panels are placed by hand
+        size, gap, cols = 3.0, 0.06, 2
+        rows = -(-len(paths) // cols)
+        width, height = cols * size + (cols - 1) * gap, rows * size + (rows - 1) * gap
+        fig = Figure(figsize=(width, height), layout="none")
+        FigureCanvasAgg(fig)
+        for i, path in enumerate(paths):
+            r, c = divmod(i, cols)
+            ax = fig.add_axes([c * (size + gap) / width, 1 - ((r + 1) * size + r * gap) / height,
+                               size / width, size / height])
+            k = int(round(cuts[i][1]))
+            ys, xs = np.clip(np.round(cuts[i][0]).astype(int), 0, np.array(images[i].shape) - k)
+            crop = images[i][ys:ys + k, xs:xs + k]
+            lo, hi = np.percentile(crop, [1, 99])
+            ax.imshow(np.clip((crop - lo) / max(hi - lo, 1e-9), 0, 1), cmap="gray", vmin=0, vmax=1,
+                      interpolation="nearest")
+            ax.set_xticks([]); ax.set_yticks([])
+            if i + 1 < len(paths):  # field of the next panel, centred
+                inner = fields_um[i + 1] / px[i]
+                ax.add_patch(Rectangle(((k - inner) / 2 - 0.5, (k - inner) / 2 - 0.5), inner, inner, fill=False,
+                                       color=ZOOM_COLOR, lw=1.2))
+            ax.set_xlim(-0.5, k - 0.5); ax.set_ylim(k - 0.5, -0.5)
+            scale_bar(ax, k, k, px[i])
+            ax.text(0.03, 0.97, "ABCDEFGH"[i], transform=ax.transAxes, ha="left", va="top", color="white",
+                    fontsize=11, fontweight="bold",
+                    bbox={"facecolor": "black", "alpha": 0.6, "edgecolor": "none", "pad": 2})
+        save_figure(fig, destination)
+
+    lines = ["Zoom-Serie (REM). Rote Rahmen: Bildausschnitt des jeweils nächsten Panels, konzentrisch."]
+    for i, path in enumerate(paths):
+        note = ("; andere Aufnahmesitzung, Lage von B in A nicht registriert: Rahmen = "
+                "Größe von B in der Bildmitte") if overview and i == 0 else ""
+        lines.append(f"{'ABCDEFGH'[i]}: {magnification(path)}, Bildausschnitt {field(fields_um[i])} "
+                     f"({path.name}{note})")
+    Path(str(destination) + "_Bildunterschrift.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join("      " + line for line in lines), flush=True)
+    print(f"      Zoom-Serie: {destination}", flush=True)
+
+
+def main(result, source, example=EXAMPLE):
+    """Two cutouts (threshold 1 and 2) of one example image, or of every image if example=None."""
     result, source = Path(result), Path(source)
     table = pd.read_csv(result / "Zusammenfassung_unthresholded.csv")
     table = table[table.Gruppe != "ausgeschlossen"]
-    out = result / "Ausschnitte_Poren"
+    if example:
+        table = table[table.Bild.map(lambda n: Path(n).name) == example]
+        if table.empty:
+            raise ValueError(f"Beispielbild {example} nicht in den Ergebnissen")
+    out = result / ("Beispiel_Segmentierung" if example else "Ausschnitte_Segmentierung")
     for _, row in table.iterrows():
         path = source / row.Bild
-        image, _ = prepare(path)
+        image = prepare_processed(path, row)
         (px_um, _), _ = read_calibration(path)
         bright = bool(row.pores_bright) if "pores_bright" in row and pd.notna(row.pores_bright) else PORES_BRIGHT
-        mask = pore_mask(image, (row.low + row.high) / 2.0, bright)
         h, w = image.shape
         sl = (slice(h // 3, h // 3 + h // 3), slice(w // 3, w // 3 + w // 3))
-        to_nm = px_um * 1000
-        edm_d = 2 * ndi.distance_transform_edt(mask)[sl] * to_nm       # same EDM convention as HyPoPy
-        thick = lt.local_thickness(mask)[sl] * to_nm                     # full mask: disks may cross the crop edge
-        pores = mask[sl]
-        micro = np.nanpercentile(thick[pores], 99) >= 1000 if pores.any() else False
-        unit, div = ("µm", 1000.0) if micro else ("nm", 1.0)
-        vmax = (np.percentile(thick[pores], 99) if pores.any() else 1.0) / div
         crop = image[sl].astype(float)
         lo, hi = np.percentile(crop, [1, 99])
         gray = np.clip((crop - lo) / max(hi - lo, 1e-9), 0, 1)
         qc = row.QC if "QC" in row and pd.notna(row.QC) else EXCLUDE.get(path.name, "ok")
-        status = "belastbar" if qc == "ok" else f"nicht belastbar: {qc}"
         group = f"{row.Gruppe} {concentration(path.name)}"
-        edm_value = fmt_pm(row.pore_diameter_um * 1000, row.pore_diameter_std_um * 1000)
-        if "lt_mean_nm" in row and pd.notna(row.lt_mean_nm):
-            lt_value = fmt_pm(row.lt_mean_nm, abs(row.lt_mean_lose_nm - row.lt_mean_restriktiv_nm) / 2)
-            lt_text = f"   |   Local Thickness {lt_value} (Median {fmt(row.lt_median_nm)})"
-        else:
-            lt_text = ""
-        with mpl.rc_context(STYLE):
-            fig = Figure(figsize=(7.15, 2.45), layout="constrained")
-            FigureCanvasAgg(fig)
-            axes = fig.subplots(1, 3)
-            axes[0].imshow(gray, cmap="gray", vmin=0, vmax=1, interpolation="nearest")
-            axes[0].set_title("SEM-Ausschnitt", fontsize=7.5, loc="left")
-            for ax, data, title in ((axes[1], edm_d, "EDM: 2 × Abstand zur Wand"),
-                                    (axes[2], thick, "Local Thickness (max. Kreis)")):
-                ax.imshow(gray, cmap="gray", vmin=0, vmax=1, interpolation="nearest")
-                im = ax.imshow(np.ma.masked_where(~pores, data / div), cmap="viridis", vmin=0, vmax=vmax,
-                               interpolation="nearest")
-                ax.set_title(title, fontsize=7.5, loc="left")
-            for ax in axes:
+        for index, label, threshold in ((1, "lose", row.low), (2, "restriktiv", row.high)):
+            mask = pore_mask(image, threshold, bright)
+            with mpl.rc_context(STYLE):
+                fig = Figure(figsize=(3.5, 2.7), layout="constrained")
+                FigureCanvasAgg(fig)
+                ax = fig.subplots()
+                ax.imshow(segmentation_overlay(gray, mask[sl]), interpolation="nearest")
                 ax.set_axis_off()
-                scale_bar(ax, gray.shape[1], px_um)
-            fig.colorbar(im, ax=axes[1:].tolist(), shrink=0.85, pad=0.01, label=f"Durchmesser [{unit}]")
-            fig.suptitle(f"{group} – {path.stem}   |   EDM {edm_value}{lt_text}   |   {status}", fontsize=7)
-            save_figure(fig, out / group.replace(" ", "_") / path.stem)
+                scale_bar(ax, gray.shape[1], gray.shape[0], px_um)
+                status = "" if qc == "ok" else "  (nicht belastbar)"
+                ax.set_title(f"{path.stem}{status}\nSchwelle {index} ({label}) = {threshold:.0f}   |   "
+                             f"Porenanteil {mask.mean() * 100:.0f} %", fontsize=6.5, loc="left")
+                folder = out if example else out / group.replace(" ", "_")
+                save_figure(fig, folder / f"{path.stem}_Schwelle{index}_{label}")
         print(f"{group:12s} {path.name}", flush=True)
     print("Exported:", out)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    from batch_unthresholded import latest_result
+    from manual_thresholds import resolve_source
+    args = sys.argv[1:]
+    result = Path(args[0]) if args else latest_result()
+    source = resolve_source(args[1] if len(args) > 1 else None)
+    print(f"Ergebnisordner: {result}\nBildordner:     {source}", flush=True)
+    main(result, source)
+    examples(result, source)

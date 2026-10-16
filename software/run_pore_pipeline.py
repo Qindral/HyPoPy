@@ -7,9 +7,15 @@ Steps
                              HyPoPy (EDM)    = average pore, 6 x mean distance-to-wall (legacy)
                              Local thickness = maximal inscribed sphere per pore pixel,
                                                area-weighted mean (and median)
-  2. batch_figure.py         pore size per field and per group (drying x concentration),
-                             one final figure per method (PDF/SVG/PNG)
-  3. batch_crops.py          detail crop per image: SEM | EDM map | local-thickness map
+  2. batch_figure.py         pore size per field and per group; final figure Porengroesse_Vergleich:
+                             Lyophilisation / CPT 20 mg/ml / CPT 42 mg/ml, HyPoPy and local thickness
+                             (mean ± SD), linear nm axis with a break
+  3. batch_crops.py          one example per case (batch_crops.EXAMPLES), 4 PNGs each: without and
+                             with preprocessing, both threshold contours, contours + circle of
+                             the image's HyPoPy pore diameter
+  4. random_crops.py         OPTIONAL (--random-crops): within-image variability, N random windows of
+                             a fixed area fraction per image on the same segmentation; statistics
+                             (mean, SD, CV, 95 % range) per image, both methods
 
 Usage
   .venv\\Scripts\\python.exe software\\run_pore_pipeline.py "E:\\Daten Promotion Sicherung\\SEM\\Auswertungsbilder"
@@ -18,6 +24,9 @@ Usage
   --result FOLDER     skip steps 0-1 and rebuild figures, tables and crops of an earlier run
                       (local thickness is added with the stored thresholds if it is missing)
   --no-crops          skip step 3
+  --random-crops      run step 4 (default 1000 windows of 10 % image area; ~10 s per image)
+  --crop-n N          number of random windows per image (default 1000)
+  --crop-fraction F   window area as fraction of the image area (default 0.1)
 """
 from pathlib import Path
 import argparse
@@ -31,6 +40,14 @@ import batch_unthresholded  # sets the non-interactive matplotlib backend first
 import batch_figure
 import batch_crops
 import manual_thresholds
+import random_crops
+
+
+def fmt_pm(mean, sd):
+    sd = 0.0 if sd != sd else sd
+    if mean >= 1000:
+        return f"{mean / 1000:.1f} ± {sd / 1000:.1f} µm".replace(".", ",")
+    return f"{mean:.0f} ± {sd:.0f} nm"
 
 
 def main():
@@ -41,6 +58,9 @@ def main():
     parser.add_argument("--edit-thresholds", action="store_true", help="Revisit all images in the threshold window")
     parser.add_argument("--result", type=Path, help="Existing result folder: skip thresholds and analysis")
     parser.add_argument("--no-crops", action="store_true", help="Do not create the pore crops")
+    parser.add_argument("--random-crops", action="store_true", help="Within-image variability from random windows")
+    parser.add_argument("--crop-n", type=int, default=1000, help="Random windows per image (default 1000)")
+    parser.add_argument("--crop-fraction", type=float, default=0.1, help="Window area fraction (default 0.1)")
     args = parser.parse_args()
     args.source = manual_thresholds.resolve_source(args.source)
     if not args.source.is_dir():
@@ -76,26 +96,31 @@ def main():
     if args.no_crops:
         print("[3/3] Ausschnitte übersprungen", flush=True)
     else:
-        print("[3/3] Ausschnitte mit eingezeichneten Poren ...", flush=True)
-        batch_crops.main(result, args.source)
+        print("[3/3] Beispielbilder (Lyophilisation, CPT 20, CPT 42: je 4 PNG) ...", flush=True)
+        batch_crops.examples(result, args.source)
 
-    fmt = batch_figure.fmt
-    print("\n=== Porengröße (belastbare Bildfelder) ===")
-    print("(je Bildfeld: EDM-Durchschnittspore bzw. mittlere Local Thickness; Gruppe: Median über Bildfelder)")
-    print(f"{'Gruppe':12s} {'n':>3s}   {'HyPoPy (EDM)':>12s}   {'Local Thickness':>15s}")
-    for group, row in summary.iterrows():
-        lt_value = fmt(row.LT_Median_nm) if row.LT_Median_nm == row.LT_Median_nm else "–"
-        print(f"{group:12s} {int(row.n_Bildfelder):3d}   {fmt(row.EDM_Median_nm):>12s}   {lt_value:>15s}"
-              f"   (Pixel {row.Pixel_nm_min:.3g}–{row.Pixel_nm_max:.3g} nm/px)")
+    if args.random_crops:
+        print(f"[4] Zufallsausschnitte: {args.crop_n} Fenster à {args.crop_fraction:.0%} der Bildfläche pro Bild ...",
+              flush=True)
+        random_crops.main(result, args.source, args.crop_n, args.crop_fraction)
+
+    print("\n=== Porengröße (belastbare Bildfelder, Mittelwert ± SD über Bildfelder) ===")
+    comparison = batch_unthresholded.pd.read_csv(result / "Porengroesse_Vergleich.csv")
+    for case, part in comparison.groupby("Fall", sort=False):
+        values = "   ".join(f"{r.Methode.split(' (')[0]}: {fmt_pm(r.Mittelwert_nm, r.SD_nm)}"
+                           for r in part.itertuples())
+        print(f"{case:15s} n = {int(part.n_Bildfelder.iloc[0]):2d}   {values}")
     excluded = int((fields.QC != "ok").sum())
     if excluded:
-        print(f"({excluded} Bildfelder nicht belastbar und nicht in den Medianen; Gründe in Porengroesse_pro_Bildfeld.csv)")
+        print(f"({excluded} Bildfelder nicht belastbar und nicht in den Mittelwerten; Gründe in Porengroesse_pro_Bildfeld.csv)")
     print(f"\nErgebnisse: {result}")
-    print("  Porengroesse_EDM.pdf/.svg/.png             finale Grafik HyPoPy (EDM)")
-    print("  Porengroesse_LocalThickness.pdf/.svg/.png  finale Grafik Local Thickness")
+    print("  Porengroesse_Vergleich.pdf/.svg/.png       finale Grafik: beide Methoden, unterbrochene y-Achse")
+    print("  Porengroesse_Vergleich.csv                 Mittelwert ± SD pro Fall und Methode")
     print("  Porengroesse_pro_Gruppe.csv / _pro_Bildfeld.csv")
     if not args.no_crops:
-        print("  Ausschnitte_Poren\\<Gruppe>\\                 Ausschnitte: SEM | EDM | Local Thickness")
+        print("  Beispiele/<Fall>/                          je 4 PNG: ohne/mit Vorverarbeitung, Konturen, Konturen + Porengröße")
+    if args.random_crops:
+        print("  Zufallsausschnitte/                        Statistik pro Bild, alle Fensterwerte, Grafik")
     print(f"Dauer: {(time.time() - start) / 60:.1f} min")
 
 
