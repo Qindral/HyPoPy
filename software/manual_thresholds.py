@@ -35,7 +35,7 @@ from hypopy_publication.results_path import DEFAULT_RESULTS_ROOT
 from batch_unthresholded import prepare, discover, LOOSE_RATIO, STRICT_RATIO
 import preprocessing
 
-DEFAULT_SOURCE = Path(r"E:\Daten Promotion Sicherung\SEM\Auswertungsbilder")
+DEFAULT_SOURCE = Path(r"E:\Daten Promotion Sicherung\SEM Hydrogel\Quantitative Auswertung")
 STATUS_OK, STATUS_BAD = "belastbar", "nicht belastbar"
 
 

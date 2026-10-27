@@ -6,6 +6,14 @@ twice. Images listed in EXCLUDE (visual QC of the segmentation figures) are
 shown as open grey markers but are left out of the batch medians.
 
 Run: .venv\\Scripts\\python.exe software\\batch_figure.py RESULT_FOLDER SOURCE_FOLDER
+
+Dissertation figure (Abb41; user, 2026-10-14): run without arguments. Reads only
+Porengroesse_pro_Bildfeld.csv of DISSERTATION_RUN (no recalculation of pore sizes) and
+draws plot_comparison_dissertation(): English labels, "CPD" (critical point drying)
+instead of "CPT", per image field the loose and the restrictive threshold value as two
+points joined by a line, mean +- SD over fields as before, broken y axis. Writes
+pore_size_comparison.pdf (width class narrow) and pore_size_comparison.csv to
+DISSERTATION_OUT.
 """
 from pathlib import Path
 import re
@@ -39,6 +47,12 @@ EXCLUDE = {
     "20mg_50nm_bulk_1500x_003.tif": "kollabierte Lamellen; tiefe Wandflächen als Riesenporen",
     "20mg_50nm_bulk_2500x_011.tif": "großflächige Wand: Pseudo-Poren auf Oberfläche, tiefe Wand als Riesenpore",
 }
+# Run shown in the dissertation (Abb41, user selection SPT_ausgewaehlt_Abbildungen.docx) and output folder
+DISSERTATION_RUN = Path(r"E:\PhD Data Analysis\SPT 2025 II\Visualizations\PhD Dis Bilder\Experiments and Results - Data"
+                        r"\HyPoPy Results\Porenanalyse_Auswertungsbilder_20261008_205336")
+DISSERTATION_OUT = Path(r"E:\PhD Data Analysis\SPT 2025 II\Visualizations\PhD Dis Bilder\Experiments and Results - Data"
+                        r"\SEM_Pore_Analysis")
+DISSERTATION_SIZE_IN = (4.72, 4.0)   # width class "narrow"; taller than 1.42:1 for the broken axis
 # Groups are drying method x concentration; the particle size in the file name is not used.
 CONC_COLORS = {"20 mg": "#0072B2", "42 mg": "#D55E00"}
 MARKERS = {"Lyo": "s", "CPT": "o"}
@@ -265,6 +279,114 @@ def plot_comparison(fields, result):
     return stats
 
 
+CASE_LABELS_EN = {"Lyo 20 mg": "Lyophilisation\n20 mg mL$^{-1}$", "CPT 20 mg": "CPD\n20 mg mL$^{-1}$",
+                  "CPT 42 mg": "CPD\n42 mg mL$^{-1}$"}
+# per method: field-value columns (loose, restrictive), mean column, colour, mean marker, x offset
+METHODS_EN = {"HyPoPy": ("d_lose_nm", "d_restriktiv_nm", "d_nm", "black", "o", -0.15),
+              "Local Thickness": ("lt_lose_nm", "lt_restriktiv_nm", "lt_nm", "0.55", "D", +0.15)}
+
+
+def plot_comparison_dissertation(fields, out_dir):
+    """Abb41: per field loose (^) and restrictive (v) value joined by a line, mean +- SD of the field
+    values (mean of both thresholds) per case and method; broken linear axis between CPD and Lyo."""
+    data = fields[fields.QC == "ok"]
+    cases = [c for c in CASE_LABELS_EN if c in set(data.Gruppe)] + sorted(set(data.Gruppe) - set(CASE_LABELS_EN))
+    rows = []
+    for case in cases:
+        part = data[data.Gruppe == case]
+        for name, (loose, strict, value, _, _, _) in METHODS_EN.items():
+            v = part[value].dropna()
+            rows.append({"case": CASE_LABELS_EN.get(case, case).replace("\n", " ").replace("$^{-1}$", "^-1"),
+                         "method": name, "n_fields": len(v), "mean_nm": v.mean(),
+                         "sd_nm": v.std(ddof=1) if len(v) > 1 else np.nan, "median_nm": v.median(),
+                         "loose_min_nm": part[loose].min(), "loose_max_nm": part[loose].max(),
+                         "restrictive_min_nm": part[strict].min(), "restrictive_max_nm": part[strict].max()})
+    stats = pd.DataFrame(rows)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stats.to_csv(out_dir / "pore_size_comparison.csv", index=False, encoding="utf-8-sig")
+
+    columns = [c for name, spec in METHODS_EN.items() for c in spec[:3]]
+    upper = [c for c in cases if c.startswith("Lyo")]
+    lower = [c for c in cases if not c.startswith("Lyo")]
+
+    def span(case_list):
+        part = data[data.Gruppe.isin(case_list)]
+        values = part[columns].to_numpy(dtype=float)
+        means = part.groupby("Gruppe")[[s[2] for s in METHODS_EN.values()]].mean().to_numpy()
+        sds = part.groupby("Gruppe")[[s[2] for s in METHODS_EN.values()]].std(ddof=1).fillna(0).to_numpy()
+        return min(np.nanmin(values), np.nanmin(means - sds)), max(np.nanmax(values), np.nanmax(means + sds))
+
+    broken = bool(upper and lower)
+    rng = np.random.default_rng(3)
+    with mpl.rc_context({**STYLE, "axes.linewidth": 0.8, "axes.labelsize": 9, "xtick.labelsize": 8,
+                         "ytick.labelsize": 8, "legend.fontsize": 8,
+                         "font.sans-serif": ["Open Sans", "Arial", "DejaVu Sans"], "mathtext.fontset": "custom",
+                         "mathtext.rm": "Open Sans", "mathtext.it": "Open Sans:italic"}):
+        fig = Figure(figsize=DISSERTATION_SIZE_IN, layout="constrained")
+        FigureCanvasAgg(fig)
+        if broken:
+            ax_top, ax_bot = fig.subplots(2, 1, sharex=True, height_ratios=[1, 1.35], gridspec_kw={"hspace": 0.04})
+            axes = (ax_top, ax_bot)
+        else:
+            ax_bot = fig.subplots()
+            axes = (ax_bot,)
+        for i, case in enumerate(cases):
+            part = data[data.Gruppe == case]
+            for name, (loose, strict, value, color, marker, offset) in METHODS_EN.items():
+                x = i + offset - 0.1 + rng.uniform(-0.07, 0.07, len(part))   # field positions spread for visibility
+                v = part[value].dropna().to_numpy()
+                for ax in axes:
+                    for xi, lo, hi in zip(x, part[strict], part[loose]):
+                        ax.plot([xi, xi], [lo, hi], color=color, lw=0.6, zorder=2)
+                    ax.scatter(x, part[loose], s=12, marker="^", facecolors="none", edgecolors=color,
+                               linewidths=0.6, zorder=2)
+                    ax.scatter(x, part[strict], s=12, marker="v", facecolors="none", edgecolors=color,
+                               linewidths=0.6, zorder=2)
+                    if len(v):
+                        ax.errorbar(i + offset + 0.07, v.mean(), yerr=v.std(ddof=1) if len(v) > 1 else 0.0,
+                                    fmt=marker, color=color, mfc=color, mec=color, ms=5, capsize=2.0,
+                                    elinewidth=0.8, capthick=0.8, zorder=3)
+        ax_bot.set_xticks(range(len(cases)), [CASE_LABELS_EN.get(c, c) for c in cases])
+        ax_bot.set_xlim(-0.6, len(cases) - 0.4)
+        for ax in axes:
+            ax.minorticks_off()
+            ax.tick_params(which="major", width=0.8, length=3.5)
+        ax_bot.tick_params(axis="x", which="both", top=False)
+        if broken:
+            lo, hi = span(lower)
+            ax_bot.set_ylim(0, hi * 1.12)
+            lo, hi = span(upper)
+            pad = 0.12 * (hi - lo)
+            ax_top.set_ylim(max(0, lo - pad), hi + pad)
+            ax_top.spines["bottom"].set_visible(False)
+            ax_bot.spines["top"].set_visible(False)
+            ax_top.tick_params(axis="x", which="both", bottom=False, top=False, labelbottom=False)
+            d = 0.012
+            for ax, y in ((ax_top, 0), (ax_bot, 1)):
+                kw = dict(transform=ax.transAxes, color="black", clip_on=False, lw=0.8)
+                ax.plot((-d, +d), (y - 2 * d, y + 2 * d), **kw)
+                ax.plot((1 - d, 1 + d), (y - 2 * d, y + 2 * d), **kw)
+            fig.supylabel("Pore diameter (nm)", fontsize=9)
+        else:
+            ax_bot.set_ylim(bottom=0)
+            ax_bot.set_ylabel("Pore diameter (nm)")
+        handles = [Line2D([], [], color=c, mfc=c, mec=c, marker=m, ls="none", ms=5, label=f"{n} (mean ± SD)")
+                   for n, (_, _, _, c, m, _) in METHODS_EN.items()]
+        handles += [Line2D([], [], color="0.3", marker="^", mfc="none", ls="none", ms=4, label="Loose threshold"),
+                    Line2D([], [], color="0.3", marker="v", mfc="none", ls="none", ms=4, label="Restrictive threshold")]
+        axes[0].legend(handles=handles, loc="upper right")
+        fig.savefig(out_dir / "pore_size_comparison.pdf")
+    return stats
+
+
+def dissertation_figure():
+    fields = pd.read_csv(DISSERTATION_RUN / "Porengroesse_pro_Bildfeld.csv")
+    stats = plot_comparison_dissertation(fields, DISSERTATION_OUT)
+    pd.set_option("display.width", 250)
+    print(stats.round(1).to_string(index=False))
+    print(f"Written to {DISSERTATION_OUT}")
+
+
 def short_field(bilder):
     """'20mg_100nm_80kx_005.tif + 20mg_100nm_80kx_006.tif' -> '80kx_005/006'."""
     names = [re.sub(r"^\d+mg_\d+nm_", "", Path(n.strip()).stem) for n in bilder.split("+")]
@@ -455,4 +577,7 @@ def main(result, source):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    if len(sys.argv) == 3:
+        main(sys.argv[1], sys.argv[2])
+    else:
+        dissertation_figure()
