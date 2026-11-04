@@ -50,7 +50,7 @@ def image_values(image, row, px_um):
             values.update({(m, s, label): np.nan for m in METHODS for s in STATS})
             continue
         edm = ndi.distance_transform_edt(mask)[mask]  # legacy HyPoPy convention
-        thick = lt.local_thickness(mask)[mask]
+        thick = lt.local_thickness(mask)[mask].astype(float)  # float32 map; float64 for clean rounding
         values.update({("HyPoPy", "Mittelwert", label): 6 * edm.mean() * to_nm,
                        ("HyPoPy", "Median", label): 6 * np.median(edm) * to_nm,
                        ("HyPoPy", "Max", label): 2 * edm.max() * to_nm,
