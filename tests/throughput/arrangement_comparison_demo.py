@@ -242,9 +242,10 @@ def pipeline_metric_corrected(width, mode):
     the exact +0.5-pixel EDT bias (proven in edm_vs_riemann_1d_demo.py) can
     be subtracted BEFORE scaling to physical units -- the 2D analogue of
     `(dist_array - 0.5) / dx_res` instead of `dist_array / dx_res` in
-    Analysis_neu._compute_pore_stats. Analysis_neu.py itself is left
-    untouched; this mirrors its exact formula
-    (mean(dist)*correction_factor, correction_factor=6) by hand."""
+    Analysis_neu._compute_pore_stats. Since the edge correction became
+    HyPoPy's standard (hypopy_publication/edge_correction.py), Analysis_neu
+    applies it itself, so pipeline_metric() now gives the same value and the
+    two curves coincide; this hand-written version is kept as a cross-check."""
     eff_w = effective_width(width)
     img = rasterize_objects(eff_w, mode)
     dist_px = distance_transform_edt(img).astype(float)

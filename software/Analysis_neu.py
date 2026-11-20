@@ -29,6 +29,7 @@ from skimage.measure import label
 from skimage.morphology import remove_small_objects
 from kneed import KneeLocator
 from datetime import datetime
+from hypopy_publication.edge_correction import wall_distance
 
 
 def parse_fei_text_block(text):
@@ -341,7 +342,9 @@ def _compute_pore_stats(img, opened_image, dx_res, correction_factor=6):
     img = (img > 0).astype('uint8')
     opened_image = (opened_image > 0).astype('uint8')
     dist_array = distance_transform_edt(opened_image)
-    diameter_array_um = (dist_array / dx_res).flatten() * 2
+    # Mean pore size from the edge-corrected wall distance (EDM - 0.5 px); dist_array itself
+    # (watershed seeds, largest inscribed circle) stays the plain EDM.
+    diameter_array_um = (wall_distance(dist_array) / dx_res).flatten() * 2
     diameter_array_um = diameter_array_um[diameter_array_um > 0]
     diameter_scale = correction_factor / 2.0
     diameter_scaled_um = diameter_array_um * diameter_scale
@@ -546,13 +549,13 @@ def threshold_sweep_stats(image, low, high, pores_bright, dx_res, steps=50, diam
         mask = threshold_single_mask(image, t, pores_bright)
         opened = _cleanup_binary(mask)
         dist = distance_transform_edt(opened)
-        diam_um = (dist / dx_res) * 2
+        diam_um = (wall_distance(dist) / dx_res) * 2  # edge-corrected, as in _compute_pore_stats
         vals = diam_um[diam_um > 0]
         if vals.size:
             mean_raw = float(np.mean(vals))
             mean_diam_raw_um.append(mean_raw)
             mean_diam_scaled_um.append(mean_raw * diameter_scale)
-            max_diam_um.append(float(np.max(vals)))
+            max_diam_um.append(float(np.max(dist)) / dx_res * 2)  # largest inscribed circle, plain EDM
         else:
             mean_diam_raw_um.append(0.0)
             mean_diam_scaled_um.append(0.0)
@@ -623,8 +626,8 @@ def process_unthresholded_file(file_path, save_path, plot, threshold_params):
     dist_strict = threshold_single_mask(raw, high, pores_bright)
     dist_loose = _cleanup_binary(dist_loose)
     dist_strict = _cleanup_binary(dist_strict)
-    diam_loose_um = (distance_transform_edt(dist_loose) / dx_res) * 2 * diameter_scale
-    diam_strict_um = (distance_transform_edt(dist_strict) / dx_res) * 2 * diameter_scale
+    diam_loose_um = (wall_distance(distance_transform_edt(dist_loose)) / dx_res) * 2 * diameter_scale
+    diam_strict_um = (wall_distance(distance_transform_edt(dist_strict)) / dx_res) * 2 * diameter_scale
     diam_loose_um = diam_loose_um[diam_loose_um > 0]
     diam_strict_um = diam_strict_um[diam_strict_um > 0]
 

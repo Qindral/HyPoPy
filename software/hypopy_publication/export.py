@@ -93,7 +93,7 @@ def export_results(results, pores, images, samples, conditions, sensitivity, out
         "size": "area_px2/um2; equivalent_diameter_px/nm = 2 sqrt(area/pi); median is primary descriptor.",
         "max_inscribed_diameter": "Twice maximum EDT within each individual watershed region; 2D disk, background pixel-centre convention.",
         "mask_max_edt_diameter_nm": "Twice maximum whole-pore-mask EDT within label, matching legacy watershed diameter definition.",
-        "legacy_6mean_edt": "Six times mean mask EDT; geometry dependent, not a count-weighted pore diameter or a 3D estimate.",
+        "legacy_6mean_edt": "Six times mean edge-corrected mask EDT (EDT - 0.5 px); geometry dependent, not a count-weighted pore diameter or a 3D estimate.",
         "circularity": "4*pi*area/perimeter^2; raster values may exceed 1 and are flagged, not clipped.",
         "aspect_ratio": "Feret_max/Feret_min from the marching-squares convex hull; minimum width over hull edge normals.",
         "summary_columns": "<stat>_<measurement> within image; <stat>_image_<metric> across images; <stat>_sample_mean_image_<metric> across known sample means.",

@@ -12,6 +12,7 @@ from .settings import AnalysisSettings
 from .calibration import read_calibration
 from .segmentation import segment
 from .measurements import measure_pores
+from .edge_correction import wall_distance
 from .quality_control import apply_qc, image_qc
 from .statistics import image_statistics, hierarchical_summaries, select_representatives
 
@@ -92,7 +93,7 @@ def analyze_image(path, settings=None, condition="Unspecified", sample=None):
         "QC_flags": ";".join(flags),
     })
     # Preserve the old whole-mask pixel-weighted descriptor separately from pores.
-    vals = distance[mask]
+    vals = wall_distance(distance[mask], float(np.mean(pixel_size)) if pixel_size else 1.0)  # EDT - 0.5 px
     summary["legacy_pixel_weighted_6mean_edt_nm"] = float(vals.mean() * 6000) if pixel_size and vals.size else np.nan
     summary["legacy_pixel_weighted_6mean_edt_px"] = (float(vals.mean() * 6) if not pixel_size and vals.size else np.nan)
     provenance = {**identity, "sha256": sha256(path.read_bytes()).hexdigest(),

@@ -6,6 +6,7 @@ from scipy import ndimage as ndi
 from scipy.spatial import ConvexHull
 from scipy.spatial.distance import pdist
 from skimage.measure import find_contours, perimeter_crofton, regionprops
+from .edge_correction import wall_distance
 
 
 SIZE_COLUMNS = ["area_px2", "area_um2", "equivalent_diameter_px", "equivalent_diameter_nm",
@@ -50,7 +51,8 @@ def measure_pores(labels, mask_distance, pixel_size=None):
     Max-inscribed diameter is 2*max(EDT) inside each padded watershed region
     (a disk in 2D, not a 3D sphere). mask_max_edt retains HyPoPy's alternative
     whole-mask EDT maxima per watershed label. legacy_6mean_edt is explicitly
-    labelled as the old geometry-dependent pixel statistic, not equivalent size.
+    labelled as the old geometry-dependent pixel statistic, not equivalent size;
+    it uses HyPoPy's edge-corrected wall distance (EDT - 0.5 px).
     """
     spacing = (pixel_size[1], pixel_size[0]) if pixel_size else (1.0, 1.0)
     rows = []
@@ -84,7 +86,8 @@ def measure_pores(labels, mask_distance, pixel_size=None):
             "max_inscribed_diameter_px": 2 * edt_px,
             "max_inscribed_diameter_nm": 2000 * edt if pixel_size else np.nan,
             "mask_max_edt_diameter_nm": 2000 * local_dist.max() if pixel_size else np.nan,
-            "legacy_6mean_edt_nm": 6000 * local_dist.mean() if pixel_size else np.nan,
+            "legacy_6mean_edt_nm": (6000 * wall_distance(local_dist, float(np.mean(pixel_size))).mean()
+                                    if pixel_size else np.nan),
             "circularity": 4 * np.pi * physical_area / perimeter ** 2 if perimeter > 0 else np.nan,
             "aspect_ratio": fmax / fmin if fmin > 0 else np.nan,
             "solidity": prop.solidity,

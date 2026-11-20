@@ -3,8 +3,9 @@
 For every image of a batch_unthresholded.py run the stored segmentation is reproduced (stored
 preprocessing, loose and restrictive threshold, legacy cleanup), as in random_crops.py. Over the
 pore pixels of each mask:
-  HyPoPy (EDM)     mean   = 6 x mean EDM (legacy value, exact 2R for circular pores)
-                   median = 6 x median EDM (same factor; the factor 6 is exact only for the mean)
+  HyPoPy (EDM)     mean   = 6 x mean(EDM - 0.5 px) (edge-corrected wall distance, exact 2R for
+                            circular pores; hypopy_publication/edge_correction.py)
+                   median = 6 x median(EDM - 0.5 px) (same factor; exact only for the mean)
                    max    = 2 x max EDM = diameter of the largest inscribed circle
                             (legacy max_pore_diameter)
   Local thickness  mean / median / max of the local-thickness diameter (area-weighted);
@@ -32,6 +33,7 @@ from hypopy_publication.calibration import read_calibration
 from batch_unthresholded import prepare_processed, pore_mask, PORES_BRIGHT
 from batch_figure import CASE_LABELS, EXCLUDE, concentration
 import local_thickness as lt
+from hypopy_publication.edge_correction import wall_distance
 
 THRESHOLDS = (("lose", "low"), ("restriktiv", "high"))
 STATS = ("Mittelwert", "Median", "Max")
@@ -49,10 +51,11 @@ def image_values(image, row, px_um):
         if not mask.any():
             values.update({(m, s, label): np.nan for m in METHODS for s in STATS})
             continue
-        edm = ndi.distance_transform_edt(mask)[mask]  # legacy HyPoPy convention
+        edm = ndi.distance_transform_edt(mask)[mask]
+        wall = wall_distance(edm)  # HyPoPy standard: EDM - 0.5 px
         thick = lt.local_thickness(mask)[mask].astype(float)  # float32 map; float64 for clean rounding
-        values.update({("HyPoPy", "Mittelwert", label): 6 * edm.mean() * to_nm,
-                       ("HyPoPy", "Median", label): 6 * np.median(edm) * to_nm,
+        values.update({("HyPoPy", "Mittelwert", label): 6 * wall.mean() * to_nm,
+                       ("HyPoPy", "Median", label): 6 * np.median(wall) * to_nm,
                        ("HyPoPy", "Max", label): 2 * edm.max() * to_nm,
                        ("LocalThickness", "Mittelwert", label): thick.mean() * to_nm,
                        ("LocalThickness", "Median", label): np.median(thick) * to_nm,
@@ -97,8 +100,8 @@ def main(result, source):
                                        "LocalThickness_Mittelwert_nm", "LocalThickness_Median_nm",
                                        "LocalThickness_Max_nm", "Pro Bild", "Grundlage"],
                             "Definition": [
-                                "6 x mittlere EDM der Porenpixel (HyPoPy-Wert; exakt 2R für Kreisporen)",
-                                "6 x Median der EDM (gleicher Faktor; der Faktor 6 ist nur für den Mittelwert exakt)",
+                                "6 x mittlerer Wandabstand (EDM - 0,5 px) der Porenpixel (HyPoPy-Wert; exakt 2R für Kreisporen)",
+                                "6 x Median des Wandabstands (EDM - 0,5 px) (gleicher Faktor; nur für den Mittelwert exakt)",
                                 "2 x maximale EDM = Durchmesser des größten einbeschriebenen Kreises",
                                 "Mittelwert des Local-Thickness-Durchmessers der Porenpixel (flächengewichtet)",
                                 "Median des Local-Thickness-Durchmessers",

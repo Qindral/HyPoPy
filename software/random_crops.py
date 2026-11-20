@@ -6,7 +6,7 @@ threshold, legacy cleanup) and two per-pixel maps are computed ONCE on the whole
 image: the EDM (as in HyPoPy, distance_transform_edt of the cleaned mask) and the
 local-thickness map. N windows covering FRACTION of the image area (same aspect
 ratio) are placed uniformly at random; per window, over the pore pixels inside it:
-  HyPoPy          = 6 x mean EDM (legacy definition)
+  HyPoPy          = 6 x mean(EDM - 0.5 px) (edge-corrected wall distance)
   Local Thickness = mean local-thickness diameter
 each as the mean of loose and restrictive threshold, like the reported image value.
 Because the maps come from the whole image, pores cut by a window edge keep their
@@ -38,6 +38,7 @@ from hypopy_publication.calibration import read_calibration
 from batch_unthresholded import prepare_processed, pore_mask, PORES_BRIGHT
 from batch_figure import CASE_LABELS, AXIS_LW, concentration
 import local_thickness as lt
+from hypopy_publication.edge_correction import wall_distance
 
 SEED = 0
 
@@ -71,11 +72,11 @@ def analyse_image(image, row, px_um, n, fraction, rng):
     full = {}
     for label, threshold in (("lose", row.low), ("restriktiv", row.high)):
         mask = pore_mask(image, threshold, bright)
-        edm = ndi.distance_transform_edt(mask)                       # legacy HyPoPy convention
+        wall = wall_distance(ndi.distance_transform_edt(mask))       # HyPoPy standard: EDM - 0.5 px
         thick = lt.local_thickness(mask)
-        out[f"hypopy_{label}"], out[f"porenanteil_{label}"] = window_values(mask, 6 * edm, y, x, h, w)
+        out[f"hypopy_{label}"], out[f"porenanteil_{label}"] = window_values(mask, 6 * wall, y, x, h, w)
         out[f"lt_{label}"], _ = window_values(mask, thick, y, x, h, w)
-        full[f"hypopy_{label}"] = 6 * edm[mask].mean() if mask.any() else np.nan
+        full[f"hypopy_{label}"] = 6 * wall[mask].mean() if mask.any() else np.nan
         full[f"lt_{label}"] = thick[mask].mean() if mask.any() else np.nan
     to_nm = px_um * 1000
     windows = pd.DataFrame({
